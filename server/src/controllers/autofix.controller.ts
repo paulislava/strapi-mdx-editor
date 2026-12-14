@@ -2,7 +2,6 @@ import type { Context } from 'koa';
 import { PLUGIN_ID } from '../pluginId';
 import type { AutofixRequest, MdxRenderError } from '../services/autofix.service';
 
-const MAX_SOURCE_LENGTH = 24_000;
 const MAX_ERRORS = 20;
 
 function isDiagnostic(value: unknown): value is MdxRenderError {
@@ -22,10 +21,6 @@ export default ({ strapi }) => ({
 
     if (typeof body?.source !== 'string' || !body.source.trim()) {
       ctx.badRequest('Передайте исходный текст MDX.');
-      return;
-    }
-    if (body.source.length > MAX_SOURCE_LENGTH) {
-      ctx.badRequest('Для автоисправления можно отправить до 24 000 символов MDX.');
       return;
     }
     if (

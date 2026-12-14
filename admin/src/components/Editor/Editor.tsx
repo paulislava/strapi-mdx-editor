@@ -172,9 +172,11 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
               onChange={handleChange}
               components={components}
               previewUrl={process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
+              visualModeEnabled
+              visualLabelId={label ? `${name}-label` : undefined}
               autoFixAdapter={autoFixAdapter}
               onAutoFixError={Alert ? undefined : (error) => window.alert(error.message)}
-              renderAutoFixError={(message, dismiss) => (
+              renderAutoFixError={(message, dismiss) =>
                 Alert ? (
                   <Alert
                     variant="danger"
@@ -186,7 +188,7 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
                     {message}
                   </Alert>
                 ) : null
-              )}
+              }
             />
           </ErrorBoundary>
         </EditorWrapper>

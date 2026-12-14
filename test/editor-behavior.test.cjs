@@ -155,3 +155,15 @@ test('MDX field uses Strapi label once and associates it with the editor', async
     await act(async () => root.unmount()); container.remove();
   }
 });
+
+test('Strapi enables the visual mode for its MDX field', async () => {
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'MDX', label: 'Содержимое', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    assert.equal(rawProps.visualModeEnabled, true);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
