@@ -5,14 +5,59 @@ import { useParams } from 'react-router-dom';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { ALL_SERVICES, ServiceSelect, useMdxServices } from '../ServiceSelect';
 import { Editor as RawEditor, Fragment, MdxComponents } from '@paulislava/mdx-editor';
-import type { AutoFixAdapter, FixResult } from '@paulislava/mdx-editor';
+import type { AutoFixAdapter, FixResult, HeadingSelectProps } from '@paulislava/mdx-editor';
 
 import { PLUGIN_ID } from '../../pluginId';
 import { useAuth, useFetchClient, type InputProps } from '@strapi/strapi/admin';
 
-const { Field, VisuallyHidden } = DesignSystem;
+const { Field, SingleSelect, SingleSelectOption, VisuallyHidden } = DesignSystem;
 const AUTOFIX_WAIT_MS = 31 * 60_000;
 const AUTOFIX_POLL_MS = 1_500;
+
+function HeadingSelect({ value, options, onChange, disabled }: HeadingSelectProps) {
+  const id = React.useId();
+  const active = options.find((option) => option.value === value)?.label;
+  return (
+    <Field.Root name={id} id={id}>
+      <VisuallyHidden>
+        <Field.Label>{active ? `Стиль текста · ${active}` : 'Стиль текста'}</Field.Label>
+      </VisuallyHidden>
+      <SingleSelect
+        aria-label={active ? `Стиль текста · ${active}` : 'Стиль текста'}
+        value={value}
+        size="S"
+        disabled={disabled}
+        onChange={(next: string | number) => onChange(Number(next))}
+        customizeContent={() => ''}
+        startIcon={
+          <svg width="22" height="18" viewBox="0 0 22 18" fill="none" aria-hidden="true">
+            <path
+              d={value ? 'M3 3v12m0-6h9m0-6v12' : 'M15 3H8a4 4 0 0 0 0 8h3m0-8v12m4-12v12'}
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            {value > 0 && (
+              <text x="15" y="15" fill="currentColor" fontSize="8">
+                {value}
+              </text>
+            )}
+          </svg>
+        }
+      >
+        {options.map((option) => (
+          <SingleSelectOption key={option.value} value={option.value}>
+            {option.label}
+          </SingleSelectOption>
+        ))}
+      </SingleSelect>
+    </Field.Root>
+  );
+}
+
+function renderHeadingSelect(props: HeadingSelectProps) {
+  return <HeadingSelect {...props} />;
+}
 
 export type Attribute = {
   type: string;
@@ -294,6 +339,7 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
                 ) : undefined
               }
               visualModeEnabled
+              renderHeadingSelect={renderHeadingSelect}
               defaultVisualMode={initialMode !== 'mdx'}
               onVisualModeChange={savePreference}
               visualLabelId={label ? `${name}-label` : undefined}

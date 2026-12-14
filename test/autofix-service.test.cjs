@@ -358,6 +358,30 @@ function patch(changes, finish_reason = 'stop') {
     return { finish_reason, message: { content: JSON.stringify({ changes }) } };
 }
 
+test('autofix distinguishes OAuth connection errors from generation TLS errors', () => withTestCredential(async () => {
+    const oauth = createModelFixture();
+    oauth.model.countError = Object.assign(new Error('private provider details'), {
+        code: 'ETIMEDOUT',
+        config: { url: 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth', headers: { Authorization: 'private' } },
+    });
+    const oauthResult = await oauth.service.fix({ source: '<div>' });
+    assert.equal(oauthResult.status, 502);
+    assert.match(oauthResult.error, /(?:токен|OAuth).*истекло|истекло.*(?:токен|OAuth)/i);
+    assert.match(oauthResult.error, /ETIMEDOUT/);
+    assert.doesNotMatch(oauthResult.error, /ngw|private/);
+    assert.equal(oauth.model.requests.length, 0);
+
+    const generation = createModelFixture();
+    generation.model.chatError = Object.assign(new Error('private provider details'), {
+        code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+    });
+    const generationResult = await generation.service.fix({ source: '<div>' });
+    assert.equal(generationResult.status, 502);
+    assert.match(generationResult.error, /генерация правок/i);
+    assert.match(generationResult.error, /сертификат/i);
+    assert.doesNotMatch(generationResult.error, /private/);
+}));
+
 test('counts both full prompts and repairs a long MDX document with one generation', () => withTestCredential(async () => {
     const { service, model } = createModelFixture();
     const untouched = 'Длинный абзац без изменений.\n\n'.repeat(1500);

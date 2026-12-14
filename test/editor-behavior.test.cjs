@@ -7,6 +7,7 @@ const React = require('react');
 const { JSDOM } = require('jsdom');
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' });
 global.window = dom.window; global.document = dom.window.document; global.navigator = dom.window.navigator; global.MutationObserver = dom.window.MutationObserver;
+global.DocumentFragment = dom.window.DocumentFragment;
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = require('react-dom/client');
 const { act } = require('react-dom/test-utils');
@@ -281,4 +282,33 @@ test('Content-Type Builder attaches the conditional service picker to the MDX sc
   assert.ok(serviceOption);
   assert.equal(typeof pickers.get(serviceOption.type), 'function');
   assert.equal(typeof pickers.get('mdx-editor-mode-select'), 'function');
+});
+
+test('Strapi provides an icon-only design-system heading dropdown to the visual editor', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    assert.equal(typeof rawProps.renderHeadingSelect, 'function');
+    const select = rawProps.renderHeadingSelect({
+      value: 2,
+      disabled: false,
+      options: [{ value: 0, label: 'Абзац' }, { value: 2, label: 'Заголовок 2' }],
+      onChange() {},
+    });
+    const { Field } = require('@strapi/design-system');
+    await act(async () => root.render(themed(React.createElement(Field.Root, { name: 'Content', id: 'Content' }, React.createElement(Field.Label, null, 'Содержимое'), select))));
+    const trigger = container.querySelector('[role="combobox"]');
+    assert.ok(trigger?.querySelector('svg'));
+    assert.equal(trigger.textContent.trim(), '2');
+    assert.match(trigger.getAttribute('aria-label'), /Заголовок 2/);
+    const labelledBy = trigger.getAttribute('aria-labelledby');
+    assert.ok(!labelledBy || !labelledBy.split(' ').some(id => document.getElementById(id)?.textContent.includes('Содержимое')));
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
 });

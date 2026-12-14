@@ -48,6 +48,20 @@ const CHAT_FRAMING_TOKENS = 256;
 const MAX_PROMPT_TOKENS = CONTEXT_TOKENS - RESPONSE_TOKENS - CHAT_FRAMING_TOKENS;
 const CONTEXT_LIMIT_MESSAGE =
   'Документ и список ошибок не помещаются в контекст GigaChat для автоисправления.';
+const DEFAULT_AUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth';
+const PROVIDER_NETWORK_ERRORS: ReadonlyMap<string, string> = new Map([
+  ['ETIMEDOUT', 'истекло время ожидания соединения'],
+  ['ECONNABORTED', 'истекло время ожидания ответа'],
+  ['ENOTFOUND', 'не удалось определить адрес сервиса'],
+  ['EAI_AGAIN', 'не удалось определить адрес сервиса'],
+  ['ECONNREFUSED', 'сервер отклонил соединение'],
+  ['ECONNRESET', 'сервер разорвал соединение'],
+  ['SELF_SIGNED_CERT_IN_CHAIN', 'не удалось проверить сертификат TLS'],
+  ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'не удалось проверить сертификат TLS'],
+  ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'не удалось проверить сертификат TLS'],
+  ['CERT_HAS_EXPIRED', 'истёк срок действия сертификата TLS'],
+  ['ERR_TLS_CERT_ALTNAME_INVALID', 'сертификат TLS не соответствует адресу сервиса'],
+]);
 
 let gigaChatClient: GigaChat | undefined;
 const httpsAgent = new Agent({ rejectUnauthorized: true });
@@ -171,6 +185,7 @@ function applyChanges(source: string, modelChanges: unknown[]): FixResult | null
 const service = ({ strapi }) => ({
   async fix(body: AutofixRequest): Promise<AutofixResult> {
     const { source, errors = [], singleError } = body;
+    let operation = 'подсчёт токенов';
 
     try {
       const client = getGigaChatClient();
@@ -204,6 +219,7 @@ const service = ({ strapi }) => ({
         return { status: 413, error: CONTEXT_LIMIT_MESSAGE };
       }
 
+      operation = 'генерация правок';
       const chat = await client.chat({
         messages,
         temperature: 0.1,
@@ -232,7 +248,24 @@ const service = ({ strapi }) => ({
 
       return result;
     } catch (error) {
-      const status = (error as { response?: { status?: unknown } })?.response?.status;
+      const failure = error as
+        | {
+            code?: string;
+            config?: { url?: string };
+            response?: { status?: number; config?: { url?: string } };
+          }
+        | undefined;
+      const status = failure?.response?.status;
+      const requestUrl = failure?.config?.url ?? failure?.response?.config?.url;
+      if (requestUrl === (process.env.GIGACHAT_AUTH_URL || DEFAULT_AUTH_URL)) {
+        operation = 'получение токена OAuth';
+      }
+      const code = failure?.code;
+      const networkError = code && PROVIDER_NETWORK_ERRORS.get(code);
+      if (networkError) {
+        strapi.log.error(`[mdx autofix] GigaChat ${operation}: ${code}`);
+        return { status: 502, error: `GigaChat · ${operation} · ${networkError} (${code}).` };
+      }
       strapi.log.error(
         Number.isInteger(status)
           ? `[mdx autofix] GigaChat HTTP ${status}`
