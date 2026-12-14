@@ -1,6 +1,14 @@
 export default [
   {
     method: 'GET',
+    path: '/services',
+    handler: 'components.services',
+    config: {
+      policies: ['admin::isAuthenticatedAdmin'],
+    },
+  },
+  {
+    method: 'GET',
     path: '/components',
     handler: 'components.index',
     config: {
@@ -19,6 +27,14 @@ export default [
     method: 'POST',
     path: '/autofix',
     handler: 'autofix.fix',
+    config: {
+      policies: ['admin::isAuthenticatedAdmin'],
+    },
+  },
+  {
+    method: 'GET',
+    path: '/autofix/:id',
+    handler: 'autofix.status',
     config: {
       policies: ['admin::isAuthenticatedAdmin'],
     },

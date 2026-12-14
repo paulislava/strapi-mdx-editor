@@ -1,14 +1,18 @@
 import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as DesignSystem from '@strapi/design-system';
 import styled from 'styled-components';
+import { useParams } from 'react-router-dom';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { ALL_SERVICES, ServiceSelect, useMdxServices } from '../ServiceSelect';
 import { Editor as RawEditor, Fragment, MdxComponents } from '@paulislava/mdx-editor';
 import type { AutoFixAdapter, FixResult } from '@paulislava/mdx-editor';
 
 import { PLUGIN_ID } from '../../pluginId';
-import { useFetchClient, type InputProps } from '@strapi/strapi/admin';
+import { useAuth, useFetchClient, type InputProps } from '@strapi/strapi/admin';
 
-const { Alert, Field } = DesignSystem;
+const { Field, Flex } = DesignSystem;
+const AUTOFIX_WAIT_MS = 31 * 60_000;
+const AUTOFIX_POLL_MS = 1_500;
 
 export type Attribute = {
   type: string;
@@ -24,8 +28,32 @@ type EditorProps = InputProps & {
   label: string;
   placeholder?: string;
   attribute: Attribute;
+  defaultEditor?: EditorMode | null;
+  defaultService?: string | null;
   onChange(props: { target: any }): void;
 };
+
+type EditorMode = 'mdx' | 'visual';
+
+function readPreference(key: string | undefined) {
+  if (key) {
+    try {
+      return window.localStorage.getItem(key) ?? undefined;
+    } catch {
+      // Storage can be blocked by browser settings.
+    }
+  }
+}
+
+function writePreference(key: string | undefined, value: string) {
+  if (key) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // The selector still works when storage is unavailable.
+    }
+  }
+}
 
 const EditorWrapper = styled.div`
   label:empty {
@@ -53,42 +81,70 @@ const getFragments = async () => {
   return fragmentsPromise;
 };
 
-let globalComponents: MdxComponents | null = null;
-let componentsPromise: Promise<MdxComponents | null> | null = null;
+const componentRequests = new Map<string, Promise<MdxComponents | null>>();
 
-const getComponents = async () => {
-  if (globalComponents) {
-    return Promise.resolve(globalComponents);
-  }
-
-  if (componentsPromise) {
-    return componentsPromise;
-  }
-
-  componentsPromise = fetch(`/${PLUGIN_ID}/components`)
+const getComponents = (service: string) => {
+  const cached = componentRequests.get(service);
+  if (cached) return cached;
+  const query = service === ALL_SERVICES ? '' : `?service=${encodeURIComponent(service)}`;
+  const request = fetch(`/${PLUGIN_ID}/components${query}`)
     .then(async (res) => {
       if (!res.ok) {
         throw new Error('Failed fetching mdx components!');
       }
 
       const result = await res.json();
-      if (typeof result === 'object') {
-        globalComponents = result as MdxComponents;
-        return globalComponents as MdxComponents;
-      } else {
-        throw new Error('Incorrect MDX components result!');
-      }
+      if (result && typeof result === 'object' && !Array.isArray(result))
+        return result as MdxComponents;
+      throw new Error('Incorrect MDX components result!');
     })
     .catch((e) => {
+      componentRequests.delete(service);
       console.error(e);
       return null;
     });
-
-  return componentsPromise;
+  componentRequests.set(service, request);
+  return request;
 };
 
 const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
-  ({ attribute, disabled, label, name, onChange, required, value }, _ref) => {
+  (
+    { attribute, defaultEditor, defaultService, disabled, label, name, onChange, required, value },
+    _ref
+  ) => {
+    const { slug } = useParams<{ slug: string }>();
+    const userId = useAuth('MdxEditor', ({ user }) => user?.id);
+    // Repeatable component positions can differ between documents of the same collection.
+    const fieldPath = name.split('.').filter((part) => !/^\d+$/.test(part));
+    const preferenceKey =
+      userId != null && slug
+        ? `strapi-mdx:editor:${JSON.stringify([userId, slug, fieldPath])}`
+        : undefined;
+    const preferredMode = readPreference(preferenceKey);
+    const initialMode =
+      (preferredMode === 'mdx' || preferredMode === 'visual' ? preferredMode : undefined) ??
+      defaultEditor ??
+      attribute.options?.defaultEditor;
+    const savePreference = useCallback(
+      (enabled: boolean) => writePreference(preferenceKey, enabled ? 'visual' : 'mdx'),
+      [preferenceKey]
+    );
+
+    const services = useMdxServices();
+    const serviceKey = preferenceKey && `${preferenceKey}:service`;
+    const [selected, setSelected] = useState<{ key?: string; id: string }>();
+    const personalService =
+      (selected?.key === serviceKey ? selected?.id : undefined) ?? readPreference(serviceKey);
+    const service =
+      [personalService, defaultService, attribute.options?.defaultService].find(
+        (candidate) => candidate === ALL_SERVICES || services?.some((item) => item.id === candidate)
+      ) ?? ALL_SERVICES;
+    const previewService = services?.find((item) => item.id === service) ?? services?.[0];
+    const selectService = (id: string) => {
+      setSelected({ key: serviceKey, id });
+      writePreference(serviceKey, id);
+    };
+
     const editorWrapper = useRef<HTMLDivElement>(null);
     useEffect(() => {
       const wrapper = editorWrapper.current;
@@ -109,12 +165,25 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
     }, [name, label]);
 
     const [fragments, setFragments] = useState<Fragment[]>(globalFragments);
-    const [components, setComponents] = useState<MdxComponents | null>(globalComponents);
+    const [manifest, setManifest] = useState<{
+      service: string;
+      components: MdxComponents | null;
+    }>();
 
     useEffect(() => {
       getFragments().then(setFragments);
-      getComponents().then(setComponents);
     }, []);
+
+    useEffect(() => {
+      if (!services) return;
+      let mounted = true;
+      getComponents(service).then((components) => {
+        if (mounted) setManifest({ service, components });
+      });
+      return () => {
+        mounted = false;
+      };
+    }, [services, service]);
 
     const handleChange = useCallback(
       (e: any) => {
@@ -125,20 +194,56 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
       [attribute.type, name, onChange]
     );
 
-    const { post } = useFetchClient();
+    const pendingFix = useRef<AbortController | null>(null);
+    useEffect(() => () => pendingFix.current?.abort(), []);
+
+    const { get, post } = useFetchClient();
     const autoFixAdapter = useMemo<AutoFixAdapter | undefined>(() => {
       if (process.env.STRAPI_ADMIN_MDX_AUTOFIX_DISABLED === 'true') return undefined;
 
       const request = async (body: { source: string; errors?: unknown; singleError?: unknown }) => {
-        const { data } = await post<FixResult>(`/${PLUGIN_ID}/autofix`, body);
-        return data;
+        const controller = new AbortController();
+        pendingFix.current = controller;
+        const { signal } = controller;
+        const timer = setTimeout(() => controller.abort(), AUTOFIX_WAIT_MS);
+        try {
+          const endpoint = `/${PLUGIN_ID}/autofix`;
+          const { data: job } = await post<{ id: string }>(
+            endpoint,
+            { ...body, background: true },
+            { signal }
+          );
+          if (typeof job?.id !== 'string' || !/^[a-f0-9-]{36}$/i.test(job.id)) {
+            throw new Error('Стенд не подтвердил запуск автоисправления.');
+          }
+
+          const jobUrl = `${endpoint}/${job.id}`;
+          while (!signal.aborted) {
+            const { data } = await get<FixResult | { status: 'pending' }>(jobUrl, { signal });
+            if (data && 'fixedSource' in data) return data;
+            if (!data || !('status' in data) || data.status !== 'pending') {
+              throw new Error('Стенд вернул неизвестный статус автоисправления.');
+            }
+            await new Promise<void>((resolve) => setTimeout(resolve, AUTOFIX_POLL_MS));
+          }
+          throw new Error('Время ожидания автоисправления истекло.');
+        } catch (error) {
+          if (signal.aborted) throw new Error('Время ожидания автоисправления истекло.');
+          if (error instanceof SyntaxError) {
+            throw new Error('Стенд не вернул ответ автоисправления. Исходный текст сохранён.');
+          }
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          if (pendingFix.current === controller) pendingFix.current = null;
+        }
       };
 
       return {
         fix: (source, errors) => request({ source, errors }),
         fixError: (source, singleError) => request({ source, singleError }),
       };
-    }, [post]);
+    }, [get, post]);
 
     const fallback = useCallback(() => {
       return (
@@ -163,6 +268,7 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
         <EditorWrapper ref={editorWrapper}>
           <ErrorBoundary fallback={fallback}>
             <RawEditor
+              key={preferenceKey}
               name={name}
               label={undefined}
               value={value}
@@ -170,25 +276,28 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
               required={required}
               fragments={fragments}
               onChange={handleChange}
-              components={components}
-              previewUrl={process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
+              components={manifest && manifest.service === service ? manifest.components : null}
+              previewUrl={previewService?.storybookUrl ?? process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
+              toolbarActions={
+                services && services.length > 1 ? (
+                  <Field.Root name={`${name}-preview-service`}>
+                    <Flex gap={2}>
+                      <Field.Label>Сервис</Field.Label>
+                      <ServiceSelect
+                        services={services}
+                        value={service}
+                        onChange={selectService}
+                        label="Сервис"
+                      />
+                    </Flex>
+                  </Field.Root>
+                ) : undefined
+              }
               visualModeEnabled
+              defaultVisualMode={initialMode !== 'mdx'}
+              onVisualModeChange={savePreference}
               visualLabelId={label ? `${name}-label` : undefined}
               autoFixAdapter={autoFixAdapter}
-              onAutoFixError={Alert ? undefined : (error) => window.alert(error.message)}
-              renderAutoFixError={(message, dismiss) =>
-                Alert ? (
-                  <Alert
-                    variant="danger"
-                    title="Не удалось автоисправить MDX"
-                    closeLabel="Закрыть ошибку"
-                    onClose={dismiss}
-                    marginBottom={2}
-                  >
-                    {message}
-                  </Alert>
-                ) : null
-              }
             />
           </ErrorBoundary>
         </EditorWrapper>

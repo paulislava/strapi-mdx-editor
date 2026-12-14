@@ -28,12 +28,14 @@ async function withTestCredential(run) {
     }
 }
 
-test('model endpoint requires a Strapi admin session', () => {
+test('both autofix endpoints require a Strapi admin session', () => {
     const routes = loadSource('routes/index.ts');
-    const route = routes.find(({ method, path }) => method === 'POST' && path === '/autofix');
-    assert.ok(route);
-    assert.notEqual(route.config.auth, false);
-    assert.ok(route.config.policies.includes('admin::isAuthenticatedAdmin'));
+    for (const [method, path] of [['POST', '/autofix'], ['GET', '/autofix/:id']]) {
+        const route = routes.find((route) => route.method === method && route.path === path);
+        assert.ok(route, `${method} ${path}`);
+        assert.notEqual(route.config.auth, false);
+        assert.ok(route.config.policies.includes('admin::isAuthenticatedAdmin'));
+    }
 });
 
 test('invalid request is rejected before reaching the model', async () => {
@@ -68,6 +70,7 @@ test('controller sends MDX beyond the previous character limit to the service', 
     })({ strapi });
     let result;
     await controller.fix({
+        state: { user: { id: 1 } },
         request: { body: { source } },
         badRequest: (message) => assert.fail(message),
         send: (data) => { result = data; },
@@ -81,6 +84,7 @@ test('controller reports model failure without sending a successful response', a
         '../pluginId': { PLUGIN_ID: 'mdx' },
     })({ strapi });
     const ctx = {
+        state: { user: { id: 1 } },
         request: { body: { source: '<p>' } },
         throw: () => assert.fail('Strapi replaces thrown 502 messages with Bad Gateway'),
         send(data, status) {
@@ -91,6 +95,171 @@ test('controller reports model failure without sending a successful response', a
     await controller.fix(ctx);
     assert.equal(ctx.status, 502);
     assert.deepEqual(ctx.body, { data: null, error: { status: 502, message: 'Недоступно' } });
+});
+
+function createControllerFixture(fix) {
+    const strapi = { plugin: () => ({ service: () => ({ fix }) }) };
+    const controller = loadSource('controllers/autofix.controller.ts', {
+        '../pluginId': { PLUGIN_ID: 'mdx' },
+    })({ strapi });
+    const context = (user) => ({
+        state: { user },
+        headers: {},
+        set(name, value) { this.headers[name.toLowerCase()] = value; },
+        send(data, status = 200) {
+            this.status = status;
+            this.body = data;
+        },
+        badRequest: (message) => assert.fail(message),
+    });
+    return {
+        async start(id = 1, background = true) {
+            const ctx = context({ id });
+            ctx.request = { body: { source: '<p>', ...(background && { background: true }) } };
+            await controller.fix(ctx);
+            return ctx;
+        },
+        async read(id, owner = 1) {
+            const ctx = context({ id: owner });
+            ctx.params = { id };
+            await controller.status(ctx);
+            return ctx;
+        },
+    };
+}
+
+const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+test('background start returns before generation and only the owner can read the unchanged result', async () => {
+    const model = {};
+    model.response = new Promise((resolve) => { model.resolve = resolve; });
+    const expected = { fixedSource: '<p />', changes: [] };
+    const calls = [];
+    const { start, read } = createControllerFixture((request) => {
+        calls.push(request.source);
+        return model.response;
+    });
+
+    let accepted;
+    const post = start().then((res) => { accepted = res; });
+    try {
+        await nextTurn();
+        assert.equal(accepted?.status, 202, 'the POST cannot wait for the provider response');
+        const { id } = accepted.body;
+        assert.equal(typeof id, 'string');
+        assert.ok(id.length > 0);
+        assert.equal(accepted.headers['cache-control'], 'no-store');
+
+        const pending = await read(id);
+        assert.equal(pending.status, 200);
+        assert.deepEqual(pending.body, { status: 'pending' });
+        assert.equal(pending.headers['cache-control'], 'no-store');
+        assert.equal((await read(id, 2)).status, 404);
+        assert.equal((await read('unknown')).status, 404);
+        assert.equal((await read(id, null)).status, 401);
+        assert.equal((await start(1)).status, 429);
+        assert.equal((await start(null)).status, 401);
+
+        model.resolve(expected);
+        await nextTurn();
+        assert.equal((await read(id, 2)).status, 404);
+        for (let i = 0; i < 2; i += 1) {
+            const complete = await read(id);
+            assert.equal(complete.status, 200);
+            assert.deepEqual(complete.body, expected);
+        }
+        assert.deepEqual(calls, ['<p>']);
+    } finally {
+        model.resolve(expected);
+        await post;
+    }
+});
+
+test('background provider failure retains the existing error status and message', async () => {
+    const { start, read } = createControllerFixture(async () => ({ error: 'Недоступно', status: 502 }));
+    const accepted = await start();
+    assert.equal(accepted.status, 202);
+    await nextTurn();
+
+    const { status, body } = await read(accepted.body.id);
+    assert.equal(status, 502);
+    assert.deepEqual(body, { data: null, error: { status: 502, message: 'Недоступно' } });
+});
+
+test('background jobs bound in-flight generations and expire results from polling', async () => {
+    const systemNow = Date.now;
+    let now = systemNow();
+    const finishes = [];
+    const result = { fixedSource: '<p />', changes: [] };
+    const { start, read } = createControllerFixture(() => new Promise((resolve) => finishes.push(resolve)));
+    Date.now = () => now;
+    try {
+        const results = await Promise.all(Array.from({ length: 4 }, (_, index) => start(index + 1)));
+        assert.deepEqual(results.map(({ status }) => status), [202, 202, 202, 202]);
+        assert.equal((await start(5)).status, 429);
+        await nextTurn();
+        assert.equal(finishes.length, 4);
+
+        finishes[0](result);
+        await nextTurn();
+        now += 5 * 60_000 + 1;
+        assert.equal((await read(results[0].body.id)).status, 404);
+        assert.equal((await read(results[1].body.id, 2)).status, 200);
+
+        now += 25 * 60_000;
+        assert.deepEqual((await read(results[1].body.id, 2)).body, { status: 'pending' });
+
+        now += 60_000;
+        assert.equal((await read(results[1].body.id, 2)).status, 404);
+        assert.equal((await start(2)).status, 429, 'an expired lookup cannot release a running generation slot');
+        finishes[1](result);
+        await nextTurn();
+        assert.equal((await read(results[1].body.id, 2)).status, 404);
+        assert.equal((await start(2)).status, 202);
+    } finally {
+        Date.now = systemNow;
+        await nextTurn();
+        finishes.forEach((finish) => finish(result));
+    }
+});
+
+test('synchronous and background autofix share the owner and process-wide generation limits', async () => {
+    let finish;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    const result = { fixedSource: '<p />', changes: [] };
+    let calls = 0;
+    const { start } = createControllerFixture(() => {
+        calls += 1;
+        return calls <= 4 ? pending : Promise.resolve(result);
+    });
+
+    assert.equal((await start(1)).status, 202);
+    const syncRequests = [2, 3, 4].map((id) => start(id, false));
+    try {
+        await nextTurn();
+        assert.equal(calls, 4);
+        const rejected = await Promise.all([start(1, false), start(2), start(5, false), start(5)]);
+        assert.deepEqual(rejected.map(({ status }) => status), [429, 429, 429, 429]);
+        assert.equal(calls, 4);
+    } finally {
+        finish(result);
+        await Promise.all(syncRequests);
+    }
+
+    assert.deepEqual((await Promise.all(syncRequests)).map(({ body }) => body), [result, result, result]);
+    assert.equal((await start(2)).status, 202);
+});
+
+test('synchronous autofix releases the owner after an unexpected provider rejection', async () => {
+    let calls = 0;
+    const { start } = createControllerFixture(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('provider rejection');
+        return { fixedSource: '<p />', changes: [] };
+    });
+
+    await assert.rejects(start(1, false), /provider rejection/);
+    assert.equal((await start(1)).status, 202);
 });
 
 test('provider errors redact credentials and MDX from the response and logs', () => withTestCredential(async () => {
@@ -184,8 +353,26 @@ test('counts both full prompts and repairs a long MDX document with one generati
     assert.deepEqual(model.counts, [{ input: request.messages.map(({ content }) => content), name: 'GigaChat-2-Pro' }]);
     assert.equal(request.max_tokens, 8192);
     assert.equal(model.config.model, 'GigaChat-2-Pro');
-    assert.equal(model.config.timeout, 60);
+    assert.equal(model.config.timeout, 300);
     assert.equal(model.config.httpsAgent?.options.rejectUnauthorized, true);
+}));
+
+test('caps the configured SDK request timeout at five minutes and uses that value as the default', () => withTestCredential(async () => {
+    const key = 'GIGACHAT_MDX_AUTOFIX_TIMEOUT_SECONDS';
+    const previous = process.env[key];
+    try {
+        for (const [value, expected] of [[undefined, 300], ['900', 300], ['120', 120], ['0', 300], ['invalid', 300]]) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+            const { service, model } = createModelFixture();
+            model.choice = patch([]);
+            await service.fix({ source: '# Готовый MDX' });
+            assert.equal(model.config.timeout, expected, `configured seconds: ${value}`);
+        }
+    } finally {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+    }
 }));
 
 test('reserves response and message framing tokens and rejects over-budget or invalid counts before generation', () => withTestCredential(async () => {

@@ -8,7 +8,16 @@ export type TypeConfig = {
   authHeader?: string;
 };
 
+export type ServiceConfig = {
+  label?: string;
+  storybookUrl: string;
+  typesUrl: string;
+  authProxyToken?: string;
+  authHeader?: string;
+};
+
 export type PluginConfig = {
+  services?: Record<string, ServiceConfig>;
   typesUrl?: string;
   typesAuthProxyToken?: string;
   typesAuthHeader?: string;

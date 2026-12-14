@@ -1,6 +1,39 @@
 # mdx
 
-Plugin replaces standart Wysiwyg editor for useful and handy MDX-editor.
+Плагин добавляет в Strapi поле MDX с визуальным редактором и режимом исходного кода.
+
+## Сервисы предпросмотра
+
+При необходимости задайте в `config/plugins.ts` сервисы с адресом MDX story и манифеста компонентов каждого сервиса.
+
+```ts
+export default () => ({
+  mdx: {
+    config: {
+      services: {
+        portal: {
+          label: 'Портал',
+          storybookUrl: 'https://portal.example.org/iframe.html?viewMode=story&id=example-mdx--default',
+          typesUrl: 'https://portal.example.org/mdx-components.json',
+        },
+        help: {
+          label: 'Помощь',
+          storybookUrl: 'https://help.example.org/iframe.html?viewMode=story&id=example-mdx--default',
+          typesUrl: 'https://help.example.org/mdx-components.json',
+        },
+      },
+    },
+  },
+});
+```
+
+Объект также можно передать JSON-переменной `MDX_SERVICES`. Адреса Storybook должны быть разрешены в Strapi `frame-src` и доступны браузеру редактора. Токены манифестов задаются через необязательные `authHeader` или `authProxyToken`. Адрес Storybook выдаётся админке целиком и должен быть без секретов.
+
+При двух и более сервисах в поле можно выбрать сервис для подсказок компонентов и предпросмотра. Пункт «Не выбран» использует объединённый манифест и Storybook первого сервиса в конфигурации. Существующая настройка `typesUrl` или `typesConfigs` вместе с `STRAPI_ADMIN_MDX_PREVIEW_URL` по-прежнему работает.
+
+Если `services` задан вместе с `typesConfigs`, дополнительные манифесты из `typesConfigs` попадают в общий набор и проверку сохранения. Отдельные сервисы в списке создаёт только `services`.
+
+Режим и сервис по умолчанию для поля задаются в Content-Type Builder. Последний ручной выбор имеет приоритет и сохраняется в текущем браузере отдельно для администратора, коллекции и поля.
 
 ## Releases
 

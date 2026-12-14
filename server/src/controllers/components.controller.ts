@@ -1,6 +1,7 @@
-import { TypeConfig, getConfigValue } from '../constants';
+import { ServiceConfig, TypeConfig, getConfigValue } from '../constants';
 import { PLUGIN_ID } from '../pluginId';
 import merge from 'deepmerge';
+import { isMdxManifest } from '../validation/mdx-manifest';
 
 const fetchStandComponents = async (url: string | URL, authHeader?: string) => {
   try {
@@ -13,17 +14,19 @@ const fetchStandComponents = async (url: string | URL, authHeader?: string) => {
     });
 
     if (!result.ok) {
-      console.error(
-        `Error while fetch components from ${url} with status ${result.status} ${result.statusText}`
-      );
+      console.error(`Error while fetching MDX components: ${result.status} ${result.statusText}`);
       return null;
     }
 
     const parsed = await result.json();
 
+    if (!isMdxManifest(parsed)) {
+      console.error('Invalid MDX component manifest');
+      return null;
+    }
     return parsed;
   } catch (e) {
-    console.error(`Error while fetch components from ${url}:`, e);
+    console.error(`Error while fetching MDX components`);
     return null;
   }
 };
@@ -31,7 +34,60 @@ const fetchStandComponents = async (url: string | URL, authHeader?: string) => {
 const authProxyTokenQuery = 'pr_auth_proxy_token';
 
 export default () => ({
-  index: async function fetchComponents(ctx: { send(val: any): void }) {
+  services: async function listServices(ctx: { send(val: any): void }) {
+    const services = getConfigValue<Record<string, ServiceConfig>>('services') || {};
+    ctx.send(
+      Object.entries(services).map(([id, service]) => ({
+        id,
+        label: service.label || id,
+        storybookUrl: service.storybookUrl,
+      }))
+    );
+  },
+  index: async function fetchComponents(ctx: {
+    query?: { service?: unknown };
+    send(val: any): void;
+    badRequest(message: string): void;
+  }) {
+    const services = getConfigValue<Record<string, ServiceConfig>>('services');
+    const ids = Object.keys(services || {});
+    const requested = ctx.query?.service;
+    if (requested !== undefined || ids.length > 0) {
+      if (
+        requested !== undefined &&
+        (typeof requested !== 'string' ||
+          !services ||
+          !Object.prototype.hasOwnProperty.call(services, requested))
+      ) {
+        ctx.badRequest('Unknown MDX service');
+        return;
+      }
+      const selected = requested === undefined ? ids : [requested as string];
+      const supplemental =
+        requested === undefined ? getConfigValue<TypeConfig[]>('typesConfigs') || [] : [];
+      const sources = [
+        ...selected.map((id) => ({
+          url: services![id].typesUrl,
+          authProxyToken: services![id].authProxyToken,
+          authHeader: services![id].authHeader,
+        })),
+        ...supplemental,
+      ];
+      const manifests = await Promise.all(
+        sources.map((source) => {
+          const url = new URL(source.url);
+          if (source.authProxyToken)
+            url.searchParams.set(authProxyTokenQuery, source.authProxyToken);
+          return fetchStandComponents(url, source.authHeader);
+        })
+      );
+      ctx.send(
+        requested === undefined
+          ? manifests.filter(Boolean).reduce((acc, current) => merge(acc, current), {})
+          : manifests[0]
+      );
+      return;
+    }
     const configUrl: string = getConfigValue('typesUrl');
     const authHeader: string = getConfigValue('typesAuthHeader');
 
@@ -71,8 +127,6 @@ export default () => ({
     if (authProxyToken) {
       finalUrl.searchParams.set(authProxyTokenQuery, authProxyToken);
     }
-
-    console.log(`MDX Types Url: `, configUrl);
 
     const mdxComponents = await fetchStandComponents(finalUrl, authHeader);
 

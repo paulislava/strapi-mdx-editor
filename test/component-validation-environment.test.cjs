@@ -33,11 +33,21 @@ function loadTypeScript(file, bindings = {}) {
 
 const pluginConfig = loadTypeScript('server/src/config/index.ts').default;
 
-function defaultConfig(environment) {
+function defaultConfig(environment, services) {
   return pluginConfig.default({
-    env: (name) => (name === 'SERVICE_ENVIRONMENT' ? environment : undefined),
+    env: (name) => ({ SERVICE_ENVIRONMENT: environment, MDX_SERVICES: services })[name],
   });
 }
+
+test('loads the optional services environment configuration without exposing malformed values', () => {
+  const services = {
+    portal: { storybookUrl: 'https://example.org/story', typesUrl: 'https://example.org/mdx-components.json' },
+  };
+  assert.deepEqual(defaultConfig('dev', JSON.stringify(services)).services, services);
+  assert.throws(() => defaultConfig('dev', '{"authProxyToken":"private-fixture"'), {
+    message: 'MDX_SERVICES must contain a JSON object.',
+  });
+});
 
 for (const environment of [undefined, 'dev', 'pr']) {
   test(`component validation is disabled for ${environment ?? 'local'}`, () => {

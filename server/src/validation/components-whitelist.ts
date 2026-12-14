@@ -1,4 +1,5 @@
-import { TypeConfig, getConfigValue } from '../constants';
+import { ServiceConfig, TypeConfig, getConfigValue } from '../constants';
+import { isMdxManifest } from './mdx-manifest';
 
 /**
  * Тот же mdx-components.json (typesUrl/typesConfigs), что уже используется в
@@ -27,19 +28,46 @@ const fetchStandComponents = async (
 
     if (!result.ok) {
       strapi.log.warn(
-        `[mdx validation] Не удалось получить список MDX-компонентов с ${url}: ${result.status} ${result.statusText}`
+        `[mdx validation] Не удалось получить список MDX-компонентов: ${result.status} ${result.statusText}`
       );
       return null;
     }
 
-    return (await result.json()) as Record<string, unknown>;
+    const manifest: unknown = await result.json();
+    if (!isMdxManifest(manifest)) {
+      strapi.log.warn('[mdx validation] Некорректный список MDX-компонентов');
+      return null;
+    }
+    return manifest;
   } catch (e) {
-    strapi.log.warn(`[mdx validation] Ошибка запроса списка MDX-компонентов с ${url}: ${e}`);
+    strapi.log.warn(`[mdx validation] Ошибка запроса списка MDX-компонентов`);
     return null;
   }
 };
 
 const fetchAllComponents = async (): Promise<Record<string, unknown> | null> => {
+  const services = getConfigValue<Record<string, ServiceConfig>>('services');
+  const configuredServices = Object.values(services || {});
+  if (configuredServices.length > 0) {
+    const supplemental = getConfigValue<TypeConfig[]>('typesConfigs') || [];
+    const sources = [
+      ...configuredServices.map((service) => ({
+        url: service.typesUrl,
+        authProxyToken: service.authProxyToken,
+        authHeader: service.authHeader,
+      })),
+      ...supplemental,
+    ];
+    const manifests = await Promise.all(
+      sources.map((source) => {
+        const url = new URL(source.url);
+        if (source.authProxyToken) url.searchParams.set(authProxyTokenQuery, source.authProxyToken);
+        return fetchStandComponents(url, source.authHeader);
+      })
+    );
+    if (manifests.some((manifest) => !manifest)) return null;
+    return Object.assign({}, ...manifests);
+  }
   const configUrl: string = getConfigValue('typesUrl');
   const authHeader: string = getConfigValue('typesAuthHeader');
   const typesConfigs: TypeConfig[] = getConfigValue('typesConfigs');

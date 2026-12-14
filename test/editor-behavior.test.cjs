@@ -15,22 +15,31 @@ const { lightTheme } = require('@strapi/design-system');
 const themed = child => React.createElement(ThemeProvider, { theme: lightTheme }, child);
 const originalLoad = Module._load;
 let rawProps;
-let renderRawError = () => null;
 const requests = [];
+let accountId = 17;
+let configuredServices = [];
+const manifestRequests = [];
+let model = 'api::article.article';
 const post = async (path, body) => {
   requests.push({ path, body });
-  return { data: { fixedSource: '<div />', changes: [] } };
+  return { data: { id: 'c1443027-a139-46c6-9517-330ab2e3a42d' } };
+};
+let readResult = async () => ({ data: { fixedSource: '<div />', changes: [] } });
+const get = async (path) => {
+  if (path === '/mdx/services') return { data: configuredServices };
+  requests.push({ path });
+  return readResult();
 };
 Module._load = function(request, parent, isMain) {
   if (request === '@paulislava/mdx-editor') return { Editor: props => {
     rawProps = props;
     return React.createElement('div', null,
       React.createElement('label', { htmlFor: props.name }, props.label),
-      renderRawError(props),
       React.createElement('div', { className: 'cm-content', contentEditable: true, suppressContentEditableWarning: true }, props.value),
     );
   } };
-  if (request === '@strapi/strapi/admin') return { useFetchClient: () => ({ post }) };
+  if (request === '@strapi/strapi/admin') return { useFetchClient: () => ({ post, get }), getFetchClient: () => ({ get }), useAuth: (_name, select) => select({ user: { id: accountId } }) };
+  if (request === 'react-router-dom') return { useParams: () => ({ slug: model }) };
   if (request === '../ErrorBoundary') return { ErrorBoundary: ({ children }) => children };
   return originalLoad.apply(this, arguments);
 };
@@ -38,7 +47,13 @@ for (const ext of ['.ts', '.tsx']) Module._extensions[ext] = (module, filename) 
   const source = fs.readFileSync(filename, 'utf8');
   module._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText, filename);
 };
-global.fetch = async () => ({ ok: true, json: async () => [] });
+global.fetch = async (url) => {
+  if (url.startsWith('/mdx/components')) {
+    manifestRequests.push(url);
+    return { ok: true, json: async () => url.includes('service=') ? { [url.split('=')[1]]: [] } : {} };
+  }
+  return { ok: true, json: async () => [] };
+};
 const Editor = require('../admin/src/components/Editor/Editor.tsx').default;
 test('uses current form callback after failed save and rerender', async () => {
   const calls = []; const container = document.createElement('div'); const root = createRoot(container);
@@ -61,81 +76,27 @@ test('autofix submits both variants through the authenticated Strapi client', as
   assert.deepEqual(await rawProps.autoFixAdapter.fix('<div>', [error]), expected);
   assert.deepEqual(await rawProps.autoFixAdapter.fixError('<div>', error), expected);
   assert.deepEqual(requests, [
-    { path: '/mdx/autofix', body: { source: '<div>', errors: [error] } },
-    { path: '/mdx/autofix', body: { source: '<div>', singleError: error } },
+    { path: '/mdx/autofix', body: { source: '<div>', errors: [error], background: true } },
+    { path: '/mdx/autofix/c1443027-a139-46c6-9517-330ab2e3a42d' },
+    { path: '/mdx/autofix', body: { source: '<div>', singleError: error, background: true } },
+    { path: '/mdx/autofix/c1443027-a139-46c6-9517-330ab2e3a42d' },
   ]);
   await act(async () => root.unmount());
 });
 
 
-test('autofix failure shows a dismissible alert in both Strapi themes', async () => {
-  const { darkTheme } = require('@strapi/design-system');
-  for (const theme of [lightTheme, darkTheme]) {
-    const source = '<div>';
-    const message = 'Некорректный ответ автоисправления';
-    let dismissed = false;
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    const editor = React.createElement(ThemeProvider, { theme }, React.createElement(Editor, {
-      name: 'Content', label: 'MDX', attribute: { type: 'richtext' }, value: source,
-      onChange() { assert.fail('Показ ошибки не должен менять MDX'); },
-    }));
-    renderRawError = props => !dismissed && props.renderAutoFixError?.(message, () => { dismissed = true; });
-    try {
-      await act(async () => root.render(editor));
-      const alert = container.querySelector('[role="alert"]');
-      assert.ok(alert, 'Ошибка должна быть доступна как алерт');
-      assert.match(alert.textContent, /Не удалось автоисправить MDX/);
-      assert.match(alert.textContent, new RegExp(message));
-      const close = alert.parentElement.querySelector('button');
-      assert.ok(close, 'Алерт должен закрываться');
-      assert.match(close.textContent, /Закрыть ошибку/);
-      await act(async () => close.click());
-      assert.ok(dismissed);
-      assert.equal(container.querySelector('.cm-content').textContent, source);
-    } finally {
-      renderRawError = () => null;
-      await act(async () => root.unmount());
-      container.remove();
-    }
-  }
-});
-
-test('autofix failure falls back to the browser alert when Strapi Alert is absent', async () => {
-  const editorModule = require.resolve('../admin/src/components/Editor/Editor.tsx');
-  const load = Module._load;
-  const browserAlert = window.alert;
-  const messages = [];
-  const container = document.createElement('div');
-  const root = createRoot(container);
-  let EditorWithoutAlert;
+test('Strapi reports a readable error when the gateway returns non-JSON', async () => {
+  const root = createRoot(document.createElement('div'));
+  const getResult = readResult;
   try {
-    Module._load = function(name, ...args) {
-      const result = load.call(this, name, ...args);
-      return name === '@strapi/design-system' ? { ...result, Alert: undefined } : result;
-    };
-    delete require.cache[editorModule];
-    EditorWithoutAlert = require(editorModule).default;
-  } finally {
-    Module._load = load;
-  }
-  try {
-    window.alert = (message) => messages.push(message);
-    const failure = new Error('Сервис недоступен');
-    renderRawError = (props) => props.renderAutoFixError?.(failure.message, () => {});
-    await act(async () => root.render(themed(React.createElement(EditorWithoutAlert, {
-      name: 'Content', label: 'MDX', attribute: { type: 'richtext' }, value: '<div>',
-      onChange() { assert.fail('Показ ошибки не должен менять MDX'); },
+    readResult = async () => { throw new SyntaxError('Unexpected token < in the gateway response'); };
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
     }))));
-
-    await act(async () => rawProps.onAutoFixError?.(failure));
-    assert.deepEqual(messages, [failure.message]);
-    assert.equal(container.querySelector('[role="alert"]'), null);
-    assert.equal(container.querySelector('.cm-content').textContent, '<div>');
+    await assert.rejects(rawProps.autoFixAdapter.fix('<div>'), /Стенд не вернул ответ автоисправления/);
+    assert.equal(rawProps.renderAutoFixError, undefined);
   } finally {
-    window.alert = browserAlert;
-    renderRawError = () => null;
+    readResult = getResult;
     await act(async () => root.unmount());
   }
 });
@@ -166,4 +127,158 @@ test('Strapi enables the visual mode for its MDX field', async () => {
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+test('background status is polled until the result is available without restarting autofix', async () => {
+  const root = createRoot(document.createElement('div'));
+  const previous = readResult;
+  const firstCall = requests.length;
+  let pending = true;
+  try {
+    readResult = async () => {
+      if (!pending) return previous();
+      pending = false;
+      return { data: { status: 'pending' } };
+    };
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'MDX', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    assert.deepEqual(await rawProps.autoFixAdapter.fix('<div>'), { fixedSource: '<div />', changes: [] });
+    const calls = requests.slice(firstCall);
+    assert.equal(calls.filter(({ body }) => body?.background === true).length, 1);
+    assert.equal(calls.filter(({ path }) => path.startsWith('/mdx/autofix/')).length, 2);
+  } finally {
+    readResult = previous;
+    await act(async () => root.unmount());
+  }
+});
+
+test('the last choice is scoped to the admin account, collection and field and takes priority over configuration', async () => {
+  window.localStorage.clear();
+  let root = createRoot(document.createElement('div'));
+  const render = async (name = 'Content', options = {}) => {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name, attribute: { type: 'richtext', options }, onChange() {},
+    }))));
+    return rawProps.defaultVisualMode;
+  };
+  try {
+    assert.equal(await render(), true);
+    await act(async () => rawProps.onVisualModeChange(false));
+    await act(async () => root.unmount());
+    root = createRoot(document.createElement('div'));
+    assert.equal(await render('Content', { defaultEditor: 'visual' }), false);
+    assert.equal(await render('Other'), true);
+    assert.equal(await render('Other', { defaultEditor: 'mdx' }), false);
+    model = 'api::news.news';
+    assert.equal(await render(), true);
+    model = 'api::article.article';
+    accountId = 18;
+    assert.equal(await render(), true);
+  } finally {
+    accountId = 17;
+    model = 'api::article.article';
+    window.localStorage.clear();
+    await act(async () => root.unmount());
+  }
+});
+
+test('Content View default overrides the Content-Type Builder default without replacing a personal choice', async () => {
+  window.localStorage.clear();
+  const root = createRoot(document.createElement('div'));
+  try {
+    const render = async () => act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', defaultEditor: 'visual',
+      attribute: { type: 'richtext', options: { defaultEditor: 'mdx' } }, onChange() {},
+    }))));
+    await render();
+    assert.equal(rawProps.defaultVisualMode, true);
+    await act(async () => rawProps.onVisualModeChange(false));
+    await render();
+    assert.equal(rawProps.defaultVisualMode, false);
+  } finally {
+    await act(async () => root.unmount());
+    window.localStorage.clear();
+  }
+});
+
+test('Content-Type Builder registers an editor choice without setting a default MDX document', () => {
+  const plugin = require('../admin/src/index.ts').default;
+  let field;
+  plugin.register({ registerPlugin() {}, customFields: { register: value => { field = value; } } });
+  const editorOption = field.options?.base?.find(option => option.name === 'options.defaultEditor');
+  assert.ok(editorOption, 'В Content-Type Builder должно быть поле выбора редактора');
+  assert.equal(editorOption.defaultValue, 'visual');
+  assert.equal(editorOption.type, 'mdx-editor-mode-select');
+});
+
+test('multiple services switch both preview and manifest and restore a personal selection', async () => {
+  configuredServices = [
+    { id: 'help', label: 'Помощь', storybookUrl: 'https://help.example/story' },
+    { id: 'portal', label: 'Портал', storybookUrl: 'https://portal.example/story' },
+  ];
+  window.localStorage.clear();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  let root = createRoot(container);
+  const render = () => act(async () => root.render(themed(React.createElement(Editor, {
+    name: 'Content', attribute: { type: 'richtext', options: { defaultService: 'portal' } },
+    defaultService: 'help', onChange: () => assert.fail('Выбор сервиса не должен менять MDX'),
+  }))));
+  try {
+    await render();
+    assert.equal(rawProps.previewUrl, 'https://help.example/story');
+    assert.deepEqual(rawProps.components, { help: [] });
+    assert.ok(rawProps.toolbarActions);
+    const select = () => rawProps.toolbarActions.props.children.props.children[1];
+    await act(async () => select().props.onChange('portal'));
+    assert.equal(rawProps.previewUrl, 'https://portal.example/story');
+    assert.deepEqual(rawProps.components, { portal: [] });
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render();
+    assert.equal(rawProps.previewUrl, 'https://portal.example/story');
+    assert.ok(manifestRequests.includes('/mdx/components?service=portal'));
+    await act(async () => select().props.onChange('__all__'));
+    assert.equal(select().props.value, '__all__');
+    assert.equal(rawProps.previewUrl, 'https://help.example/story');
+    assert.ok(manifestRequests.includes('/mdx/components'));
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    window.localStorage.clear();
+    configuredServices = [];
+  }
+});
+
+test('legacy and single-service configurations do not render a service choice', async () => {
+  const root = createRoot(document.createElement('div'));
+  const render = (name) => act(async () => root.render(themed(React.createElement(Editor, {
+    key: name, name, attribute: { type: 'richtext' }, onChange() {},
+  }))));
+  try {
+    await render('legacy');
+    assert.equal(rawProps.toolbarActions, undefined);
+    configuredServices = [{ id: 'help', label: 'Помощь', storybookUrl: 'https://help.example/story' }];
+    await render('single');
+    assert.equal(rawProps.toolbarActions, undefined);
+    assert.equal(rawProps.previewUrl, 'https://help.example/story');
+  } finally {
+    configuredServices = [];
+    await act(async () => root.unmount());
+  }
+});
+
+test('Content-Type Builder attaches the conditional service picker to the MDX schema option', () => {
+  const plugin = require('../admin/src/index.ts').default;
+  let field;
+  const pickers = new Map();
+  plugin.register({ registerPlugin() {}, customFields: { register: value => { field = value; } } });
+  plugin.bootstrap({
+    getPlugin: () => ({ apis: { forms: { components: { add: entry => pickers.set(entry.id, entry.component) } } } }),
+  });
+  const serviceOption = field.options.base.find(option => option.name === 'options.defaultService');
+  assert.ok(serviceOption);
+  assert.equal(typeof pickers.get(serviceOption.type), 'function');
+  assert.equal(typeof pickers.get('mdx-editor-mode-select'), 'function');
 });

@@ -31,6 +31,8 @@ type FixResult = {
   changes: FixChange[];
 };
 
+export type AutofixResult = FixResult | { error: string; status: number };
+
 export type AutofixRequest = {
   source: string;
   errors?: MdxRenderError[];
@@ -38,6 +40,7 @@ export type AutofixRequest = {
 };
 
 const MODEL = 'GigaChat-2-Pro';
+const MAX_TIMEOUT_SECONDS = 300;
 const CONTEXT_TOKENS = 128_000;
 const RESPONSE_TOKENS = 8_192;
 // The tokenizer counts message text. Leave room for roles and other chat framing.
@@ -49,6 +52,13 @@ const CONTEXT_LIMIT_MESSAGE =
 let gigaChatClient: GigaChat | undefined;
 const httpsAgent = new Agent({ rejectUnauthorized: true });
 
+function getTimeoutSeconds() {
+  const seconds = Number(process.env.GIGACHAT_MDX_AUTOFIX_TIMEOUT_SECONDS);
+  return Number.isSafeInteger(seconds) && seconds > 0
+    ? Math.min(seconds, MAX_TIMEOUT_SECONDS)
+    : MAX_TIMEOUT_SECONDS;
+}
+
 function getGigaChatClient() {
   const credentials = process.env.GIGACHAT_CREDENTIALS;
 
@@ -59,7 +69,7 @@ function getGigaChatClient() {
     credentials,
     scope: 'GIGACHAT_API_CORP',
     model: MODEL,
-    timeout: 60,
+    timeout: getTimeoutSeconds(),
     verbose: false,
     httpsAgent,
   });
@@ -159,7 +169,7 @@ function applyChanges(source: string, modelChanges: unknown[]): FixResult | null
 }
 
 const service = ({ strapi }) => ({
-  async fix(body: AutofixRequest): Promise<FixResult | { error: string; status: number }> {
+  async fix(body: AutofixRequest): Promise<AutofixResult> {
     const { source, errors = [], singleError } = body;
 
     try {

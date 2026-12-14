@@ -1,5 +1,14 @@
 import { PluginConfig } from '../constants';
 
+function parseServices(value: string | undefined): PluginConfig['services'] {
+  if (value === undefined) return undefined;
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error('MDX_SERVICES must contain a JSON object.');
+  }
+}
+
 export default {
   default: ({ env }) => {
     const environment = env('SERVICE_ENVIRONMENT');
@@ -9,11 +18,44 @@ export default {
     return {
       typesUrl: env('MDX_TYPES_URL'),
       typesConfigs: undefined,
+      services: parseServices(env('MDX_SERVICES')),
       validationEnabled: true,
       validateKnownComponents,
     } satisfies PluginConfig;
   },
   validator: (config: PluginConfig) => {
+    if (config.services !== undefined) {
+      if (
+        !config.services ||
+        typeof config.services !== 'object' ||
+        Array.isArray(config.services)
+      ) {
+        throw new Error('config.mdx.services should be an object');
+      }
+      for (const [id, service] of Object.entries(config.services)) {
+        if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) || !service || typeof service !== 'object') {
+          throw new Error('config.mdx.services contains an invalid service');
+        }
+        for (const key of ['storybookUrl', 'typesUrl'] as const) {
+          let url: URL;
+          try {
+            url = new URL(service[key]);
+          } catch {
+            throw new Error(`config.mdx.services.${id}.${key} should be an HTTP(S) URL`);
+          }
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+            throw new Error(
+              `config.mdx.services.${id}.${key} should be an HTTP(S) URL without credentials`
+            );
+          }
+        }
+        for (const key of ['label', 'authHeader', 'authProxyToken'] as const) {
+          if (service[key] !== undefined && typeof service[key] !== 'string') {
+            throw new Error(`config.mdx.services.${id}.${key} should be a string`);
+          }
+        }
+      }
+    }
     if (config.typesUrl && typeof config.typesUrl !== 'string') {
       throw new Error('config.mdx.typesUrl should be a string or undefined');
     }
