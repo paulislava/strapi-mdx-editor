@@ -7,8 +7,10 @@ import { ALL_SERVICES, ServiceSelect, useMdxServices } from '../ServiceSelect';
 import { Editor as RawEditor, Fragment, MdxComponents } from '@paulislava/mdx-editor';
 import type {
   AddAttributeProps,
+  AttributeApplyProps,
   AttributeCheckboxProps,
   AttributeDialogProps,
+  AttributeDiscardProps,
   AttributeInputProps,
   AttributeSelectProps,
   AttributeTooltipProps,
@@ -21,9 +23,11 @@ import { PLUGIN_ID } from '../../pluginId';
 import { useAuth, useFetchClient, type InputProps } from '@strapi/strapi/admin';
 
 const {
+  Button,
   Checkbox,
   Combobox,
   ComboboxOption,
+  Dialog,
   Field,
   Modal,
   SingleSelect,
@@ -152,8 +156,50 @@ function AttributeDialog({ title, children, onClose }: AttributeDialogProps) {
   );
 }
 
+function ConfirmAttributeDiscard({ onCancel, onDiscard }: AttributeDiscardProps) {
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open: boolean) => {
+        if (!open) onCancel();
+      }}
+    >
+      <Dialog.Content>
+        <Dialog.Header>Закрыть без сохранения?</Dialog.Header>
+        <Dialog.Body>
+          <Dialog.Description>Изменения атрибутов будут потеряны.</Dialog.Description>
+        </Dialog.Body>
+        <Dialog.Footer>
+          <Dialog.Cancel>
+            <Button variant="tertiary">Продолжить редактирование</Button>
+          </Dialog.Cancel>
+          <Dialog.Action>
+            <Button variant="danger" onClick={onDiscard}>
+              Закрыть без сохранения
+            </Button>
+          </Dialog.Action>
+        </Dialog.Footer>
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+}
+
 const attributeControls = {
+  confirmDiscard: ConfirmAttributeDiscard,
   add: AddAttribute,
+  apply: ({ disabled, onClick }: AttributeApplyProps) => (
+    <div data-mdx-native-control>
+      <Button
+        type="button"
+        aria-label="Применить атрибуты"
+        variant={disabled ? 'secondary' : 'default'}
+        disabled={disabled}
+        onClick={onClick}
+      >
+        Применить
+      </Button>
+    </div>
+  ),
   input: ({ id, label, type, value, disabled, onChange }: AttributeInputProps) => (
     <Field.Root name={id} id={id} data-mdx-native-control>
       <TextInput
