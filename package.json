@@ -1,13 +1,5 @@
 {
-  "version": "0.0.10",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/paulislava/strapi-mdx-editor.git"
-  },
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
+  "version": "0.1.7",
   "keywords": [],
   "type": "commonjs",
   "exports": {
@@ -37,23 +29,34 @@
     "verify": "strapi-plugin verify",
     "test:ts:front": "run -T tsc -p admin/tsconfig.json",
     "test:ts:back": "run -T tsc -p server/tsconfig.json",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package",
+    "test": "node --test test/*.test.cjs"
   },
   "dependencies": {
-    "@paulislava/mdx-editor": "0.1.15",
+    "@paulislava/mdx-editor": "3.0.0",
+    "@paulislava/mdx-editor-frontend": "3.0.0",
     "@strapi/design-system": "^2.0.0-rc.11",
     "@strapi/icons": "^2.0.0-rc.11",
     "deepmerge": "4.3.1",
+    "gigachat": "0.0.18",
     "install": "0.13.0",
     "patch-package": "8.0.0",
     "react-intl": "^6.8.0"
   },
   "devDependencies": {
+    "@codemirror/commands": "6.7.1",
+    "@codemirror/lang-html": "6.4.9",
+    "@codemirror/state": "6.4.1",
+    "@mdx-js/react": "1.6.22",
     "@strapi/sdk-plugin": "^5.2.7",
     "@strapi/strapi": "^5.0.6",
     "@strapi/typescript-utils": "^5.0.6",
+    "@strapi/utils": "^5.0.6",
     "@types/react": "^18.3.11",
     "@types/react-dom": "^18.3.1",
+    "@uiw/react-codemirror": "4.22.2",
+    "jsdom": "22.1.0",
+    "mdx-preview-compiler": "npm:@mdx-js/mdx@3.1.1",
     "prettier": "^3.3.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -65,6 +68,7 @@
     "@strapi/design-system": "^2.0.0-rc.11",
     "@strapi/sdk-plugin": "^5.2.7",
     "@strapi/strapi": "^5.0.6",
+    "@strapi/utils": "^5.0.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.27.0",
@@ -79,5 +83,13 @@
   "name": "@paulislava/strapi-mdx-editor",
   "description": "Plugin replaces standart Wysiwyg editor for useful and handy MDX-editor.",
   "license": "MIT",
-  "author": "Pavel Kondratov <p-kondratov@mail.ru>"
+  "author": "Pavel Kondratov <p-kondratov@mail.ru>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/paulislava/strapi-mdx-editor.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
 }

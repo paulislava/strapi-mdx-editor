@@ -13,6 +13,16 @@ export type PluginConfig = {
   typesAuthProxyToken?: string;
   typesAuthHeader?: string;
   typesConfigs?: TypeConfig[];
+  /**
+   * Включает проверку MDX-полей и понятные ошибки БД при save/publish (см. server/src/validation).
+   * По умолчанию включено; можно выключить без деплоя кода, если проверка мешает работе.
+   */
+  validationEnabled?: boolean;
+  /**
+   * Проверяет, что JSX-компоненты из MDX присутствуют в mdx-components.json.
+   * Не влияет на компиляцию и проверку синтаксиса MDX.
+   */
+  validateKnownComponents?: boolean;
 };
 
 export function getConfigValue<T>(key: keyof PluginConfig): T {

@@ -1,11 +1,32 @@
 import { PluginConfig } from '../constants';
 
 export default {
-  default: ({ env }) =>
-    ({ typesUrl: env('MDX_TYPES_URL'), typesConfigs: undefined }) satisfies PluginConfig,
+  default: ({ env }) => {
+    const environment = env('SERVICE_ENVIRONMENT');
+    const validateKnownComponents =
+      environment !== undefined && !['dev', 'pr'].includes(environment);
+
+    return {
+      typesUrl: env('MDX_TYPES_URL'),
+      typesConfigs: undefined,
+      validationEnabled: true,
+      validateKnownComponents,
+    } satisfies PluginConfig;
+  },
   validator: (config: PluginConfig) => {
     if (config.typesUrl && typeof config.typesUrl !== 'string') {
       throw new Error('config.mdx.typesUrl should be a string or undefined');
+    }
+
+    if (config.validationEnabled !== undefined && typeof config.validationEnabled !== 'boolean') {
+      throw new Error('config.mdx.validationEnabled should be a boolean or undefined');
+    }
+
+    if (
+      config.validateKnownComponents !== undefined &&
+      typeof config.validateKnownComponents !== 'boolean'
+    ) {
+      throw new Error('config.mdx.validateKnownComponents should be a boolean or undefined');
     }
 
     if (config.typesAuthHeader && typeof config.typesAuthHeader !== 'string') {

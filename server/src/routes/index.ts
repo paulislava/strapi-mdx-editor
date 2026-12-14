@@ -15,4 +15,12 @@ export default [
       auth: false,
     },
   },
+  {
+    method: 'POST',
+    path: '/autofix',
+    handler: 'autofix.fix',
+    config: {
+      policies: ['admin::isAuthenticatedAdmin'],
+    },
+  },
 ];

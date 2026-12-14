@@ -1,9 +1,14 @@
-import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as DesignSystem from '@strapi/design-system';
+import styled from 'styled-components';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { Editor as RawEditor, Fragment, MdxComponents } from '@paulislava/mdx-editor';
+import type { AutoFixAdapter, FixResult } from '@paulislava/mdx-editor';
 
 import { PLUGIN_ID } from '../../pluginId';
-import { InputProps } from '@strapi/strapi/admin';
+import { useFetchClient, type InputProps } from '@strapi/strapi/admin';
+
+const { Alert, Field } = DesignSystem;
 
 export type Attribute = {
   type: string;
@@ -21,6 +26,12 @@ type EditorProps = InputProps & {
   attribute: Attribute;
   onChange(props: { target: any }): void;
 };
+
+const EditorWrapper = styled.div`
+  label:empty {
+    display: none;
+  }
+`;
 
 let globalFragments: Fragment[] = [];
 let fragmentsPromise: Promise<Fragment[]> | null = null;
@@ -78,6 +89,25 @@ const getComponents = async () => {
 
 const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
   ({ attribute, disabled, label, name, onChange, required, value }, _ref) => {
+    const editorWrapper = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+      const wrapper = editorWrapper.current;
+      if (!wrapper) return;
+      const associateLabel = () => {
+        const editable = wrapper.querySelector('.cm-content');
+        if (!editable) return false;
+        if (label) editable.setAttribute('aria-labelledby', `${name}-label`);
+        else editable.removeAttribute('aria-labelledby');
+        return true;
+      };
+      if (associateLabel()) return;
+      const observer = new MutationObserver(() => {
+        if (associateLabel()) observer.disconnect();
+      });
+      observer.observe(wrapper, { childList: true, subtree: true });
+      return () => observer.disconnect();
+    }, [name, label]);
+
     const [fragments, setFragments] = useState<Fragment[]>(globalFragments);
     const [components, setComponents] = useState<MdxComponents | null>(globalComponents);
 
@@ -92,13 +122,27 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
           target: { name, type: attribute.type, value: e.target.value },
         });
       },
-      [attribute]
+      [attribute.type, name, onChange]
     );
+
+    const { post } = useFetchClient();
+    const autoFixAdapter = useMemo<AutoFixAdapter | undefined>(() => {
+      if (process.env.STRAPI_ADMIN_MDX_AUTOFIX_DISABLED === 'true') return undefined;
+
+      const request = async (body: { source: string; errors?: unknown; singleError?: unknown }) => {
+        const { data } = await post<FixResult>(`/${PLUGIN_ID}/autofix`, body);
+        return data;
+      };
+
+      return {
+        fix: (source, errors) => request({ source, errors }),
+        fixError: (source, singleError) => request({ source, singleError }),
+      };
+    }, [post]);
 
     const fallback = useCallback(() => {
       return (
         <div>
-          {label && <label htmlFor={name}>{label}</label>}
           <textarea
             id={name}
             name={name}
@@ -111,22 +155,42 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
           />
         </div>
       );
-    }, [name, label, value, disabled, required, handleChange]);
+    }, [name, value, disabled, required, handleChange]);
 
     return (
-      <ErrorBoundary fallback={fallback}>
-        <RawEditor
-          name={name}
-          label={label}
-          value={value}
-          disabled={disabled}
-          required={required}
-          fragments={fragments}
-          onChange={handleChange}
-          components={components}
-          previewUrl={process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
-        />
-      </ErrorBoundary>
+      <Field.Root name={name} id={name} required={!!required}>
+        {label && <Field.Label>{label}</Field.Label>}
+        <EditorWrapper ref={editorWrapper}>
+          <ErrorBoundary fallback={fallback}>
+            <RawEditor
+              name={name}
+              label={undefined}
+              value={value}
+              disabled={disabled}
+              required={required}
+              fragments={fragments}
+              onChange={handleChange}
+              components={components}
+              previewUrl={process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
+              autoFixAdapter={autoFixAdapter}
+              onAutoFixError={Alert ? undefined : (error) => window.alert(error.message)}
+              renderAutoFixError={(message, dismiss) => (
+                Alert ? (
+                  <Alert
+                    variant="danger"
+                    title="Не удалось автоисправить MDX"
+                    closeLabel="Закрыть ошибку"
+                    onClose={dismiss}
+                    marginBottom={2}
+                  >
+                    {message}
+                  </Alert>
+                ) : null
+              )}
+            />
+          </ErrorBoundary>
+        </EditorWrapper>
+      </Field.Root>
     );
   }
 );
