@@ -186,6 +186,36 @@ test('background provider failure retains the existing error status and message'
     assert.deepEqual(body, { data: null, error: { status: 502, message: 'Недоступно' } });
 });
 
+test('autofix accepts admin IDs returned as decimal strings by PostgreSQL', async () => {
+    const result = { fixedSource: '<p />', changes: [] };
+    let complete;
+    const { start, read } = createControllerFixture(() => new Promise((resolve) => { complete = resolve; }));
+    try {
+        const session = await start('42');
+        assert.equal(session.status, 202);
+        assert.equal((await start(42)).status, 429);
+        assert.equal((await read(session.body.id, 42)).status, 200);
+        assert.equal((await read(session.body.id, '43')).status, 404);
+        for (const invalid of [null, '', '0', '042', ' 42', '4e1', 1.5]) {
+            assert.equal((await read(session.body.id, invalid)).status, 401);
+        }
+    } finally {
+        complete?.(result);
+        await nextTurn();
+    }
+
+    const largeId = '9007199254740992';
+    const job = await start(largeId);
+    assert.equal(job.status, 202);
+    try {
+        assert.equal((await read(job.body.id, '9007199254740993')).status, 404);
+        assert.deepEqual((await read(job.body.id, largeId)).body, { status: 'pending' });
+    } finally {
+        complete?.(result);
+        await nextTurn();
+    }
+});
+
 test('background jobs bound in-flight generations and expire results from polling', async () => {
     const systemNow = Date.now;
     let now = systemNow();

@@ -11,7 +11,7 @@ const PENDING_TTL_MS = 31 * 60_000;
 const RESULT_TTL_MS = 5 * 60_000;
 
 type BackgroundJob = {
-  owner: number;
+  owner: string;
   result?: AutofixResult;
   expiresAt: number;
   timer: NodeJS.Timeout;
@@ -43,7 +43,8 @@ function sendResult(ctx: Context, result: AutofixResult) {
 
 function getOwner(ctx: Context) {
   const id = ctx.state.user?.id;
-  if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) return id;
+  if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) return String(id);
+  if (typeof id === 'string' && /^[1-9][0-9]*$/.test(id)) return id;
 
   sendError(ctx, 401, 'Войдите в админку Strapi.');
   return undefined;
@@ -51,7 +52,7 @@ function getOwner(ctx: Context) {
 
 export default ({ strapi }) => {
   const jobs = new Map<string, BackgroundJob>();
-  const activeOwners = new Set<number>();
+  const activeOwners = new Set<string>();
 
   function expireJob(id: string, ttl: number) {
     const timer = setTimeout(() => jobs.delete(id), ttl).unref();
