@@ -18,6 +18,8 @@ const themed = child => React.createElement(ThemeProvider, { theme: lightTheme }
 const originalLoad = Module._load;
 let rawProps;
 const requests = [];
+const notifications = [];
+const toggleNotification = (notification) => notifications.push(notification);
 let accountId = 17;
 let configuredServices = [];
 const manifestRequests = [];
@@ -40,7 +42,12 @@ Module._load = function(request, parent, isMain) {
       React.createElement('div', { className: 'cm-content', contentEditable: true, suppressContentEditableWarning: true }, props.value),
     );
   } };
-  if (request === '@strapi/strapi/admin') return { useFetchClient: () => ({ post, get }), getFetchClient: () => ({ get }), useAuth: (_name, select) => select({ user: { id: accountId } }) };
+  if (request === '@strapi/strapi/admin') return {
+    useFetchClient: () => ({ post, get }),
+    getFetchClient: () => ({ get }),
+    useAuth: (_name, select) => select({ user: { id: accountId } }),
+    useNotification: () => ({ toggleNotification }),
+  };
   if (request === 'react-router-dom') return { useParams: () => ({ slug: model }) };
   if (request === '../ErrorBoundary') return { ErrorBoundary: ({ children }) => children };
   return originalLoad.apply(this, arguments);
@@ -127,6 +134,23 @@ test('Strapi enables the visual mode for its MDX field', async () => {
     }))));
     assert.equal(rawProps.visualModeEnabled, true);
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('Strapi displays a native error toast for new attribute preview errors', async () => {
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'MDX', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    rawProps.onAttributePreviewError('Неизвестный тон Badge');
+    assert.deepEqual(notifications, [{
+      type: 'danger',
+      message: 'Ошибка предпросмотра MDX. Неизвестный тон Badge',
+    }]);
+  } finally {
+    notifications.length = 0;
     await act(async () => root.unmount());
   }
 });

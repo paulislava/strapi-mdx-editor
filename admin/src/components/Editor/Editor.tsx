@@ -20,7 +20,7 @@ import type {
 } from '@paulislava/mdx-editor';
 
 import { PLUGIN_ID } from '../../pluginId';
-import { useAuth, useFetchClient, type InputProps } from '@strapi/strapi/admin';
+import { useAuth, useFetchClient, useNotification, type InputProps } from '@strapi/strapi/admin';
 
 const {
   Button,
@@ -336,6 +336,12 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
   ) => {
     const { slug, id } = useParams<{ slug: string; id: string }>();
     const userId = useAuth('MdxEditor', ({ user }) => user?.id);
+    const { toggleNotification } = useNotification();
+    const notifyAttributePreviewError = useCallback(
+      (message: string) =>
+        toggleNotification({ type: 'danger', message: `Ошибка предпросмотра MDX. ${message}` }),
+      [toggleNotification]
+    );
     // Repeatable component positions can differ between documents of the same collection.
     const fieldPath = name.split('.').filter((part) => !/^\d+$/.test(part));
     const preferenceKey =
@@ -537,6 +543,8 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
               onChange={handleChange}
               components={manifest && manifest.service === service ? manifest.components : null}
               previewUrl={previewService?.storybookUrl ?? process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
+              attributePreviewKey={JSON.stringify([slug, id, service])}
+              onAttributePreviewError={notifyAttributePreviewError}
               toolbarActions={
                 services && services.length > 1 ? (
                   <Field.Root name={`${name}-preview-service`}>

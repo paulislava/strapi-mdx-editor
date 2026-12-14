@@ -304,7 +304,7 @@ test('provider errors redact credentials and MDX from the response and logs', ()
                 default: class {
                     async tokensCount() {
                         if (failDuringCount) throw providerError;
-                        return { tokens: [{ tokens: 100 }, { tokens: 10 }] };
+                        return { tokens: [{ tokens: 100 }, { tokens: 10 }, { tokens: 200 }] };
                     }
 
                     async chat() { throw providerError; }
@@ -327,7 +327,7 @@ function createModelFixture() {
         { compilerOptions: { module: ts.ModuleKind.Node16 } },
     ).outputText, resolve(__dirname, '../server/src/validation/mdx-compile-check.cjs'));
 
-    const model = { requests: [], counts: [], tokenCounts: [{ tokens: 250 }, { tokens: 1000 }] };
+    const model = { requests: [], counts: [], tokenCounts: [{ tokens: 250 }, { tokens: 1000 }, { tokens: 200 }] };
     const service = loadSource('services/autofix.service.ts', {
         '../validation/mdx-compile-check': compiler.exports,
         gigachat: {
@@ -358,6 +358,46 @@ function patch(changes, finish_reason = 'stop') {
     return { finish_reason, message: { content: JSON.stringify({ changes }) } };
 }
 
+test('asks GigaChat for structured edits and accepts only the expected function response', () => withTestCredential(async () => {
+    const { service, model } = createModelFixture();
+    const source = '<div>\n\nТекст.';
+    const append = { location: 'end', originalText: '', fixedText: '\n\n</div>', explanation: 'Закрыт div' };
+    const name = 'propose_mdx_changes';
+    model.choice = {
+        finish_reason: 'function_call',
+        message: { function_call: { name, arguments: { changes: [append] } } },
+    };
+    assert.equal((await service.fix({ source })).fixedSource, source + append.fixedText);
+    assert.deepEqual(model.requests[0].function_call, { name });
+    assert.equal(model.requests[0].functions[0].name, name);
+    assert.match(model.counts[0].input.at(-1), /propose_mdx_changes/);
+
+    model.choice.message.function_call.arguments = JSON.stringify({ changes: [
+        { location: 'fragment', ...edit('<div>', '<div />') },
+    ] });
+    assert.equal((await service.fix({ source })).fixedSource, '<div />\n\nТекст.');
+    model.choice.message.function_call.name = 'different_function';
+    assert.equal((await service.fix({ source })).status, 502);
+}));
+
+test('applies a single explicit insertion at the end of a long document with duplicate final lines', () => withTestCredential(async () => {
+    const { service, model } = createModelFixture();
+    const source = '# Проверка\n\n' + 'Абзац.\n\n'.repeat(3500) + '<div>\n\nАбзац.';
+    const closing = { atEnd: true, fixedText: '\n\n</div>', explanation: 'Закрыт div' };
+    model.choice = patch([closing]);
+
+    const result = await service.fix({ source, errors: [{ message: 'Не закрыт div', line: 7003 }] });
+
+    assert.deepEqual(result, {
+        fixedSource: source + closing.fixedText,
+        changes: [{ ...edit('', closing.fixedText, closing.explanation), from: source.length, to: source.length }],
+    });
+    assert.equal(model.requests.length, 1);
+
+    model.choice = patch([closing, closing]);
+    assert.equal((await service.fix({ source })).status, 502);
+}));
+
 test('autofix distinguishes OAuth connection errors from generation TLS errors', () => withTestCredential(async () => {
     const oauth = createModelFixture();
     oauth.model.countError = Object.assign(new Error('private provider details'), {
@@ -382,7 +422,7 @@ test('autofix distinguishes OAuth connection errors from generation TLS errors',
     assert.doesNotMatch(generationResult.error, /private/);
 }));
 
-test('counts both full prompts and repairs a long MDX document with one generation', () => withTestCredential(async () => {
+test('counts the full prompts and function schema and repairs a long MDX document with one generation', () => withTestCredential(async () => {
     const { service, model } = createModelFixture();
     const untouched = 'Длинный абзац без изменений.\n\n'.repeat(1500);
     const source = '# 🧪 Проверка\n\n<div>\n\n' + untouched + '<span}}>\n\nТекст\n\n</span}}>\n\n</div>';
@@ -404,7 +444,8 @@ test('counts both full prompts and repairs a long MDX document with one generati
     assert.deepEqual(request.messages.map(({ role }) => role), ['system', 'user']);
     assert.ok(request.messages[1].content.includes(source));
     assert.match(request.messages[1].content, /Некорректный тег \(строка 3006/);
-    assert.deepEqual(model.counts, [{ input: request.messages.map(({ content }) => content), name: 'GigaChat-2-Pro' }]);
+    const schema = JSON.stringify({ functions: request.functions, function_call: request.function_call });
+    assert.deepEqual(model.counts, [{ input: [...request.messages.map(({ content }) => content), schema], name: 'GigaChat-2-Pro' }]);
     assert.equal(request.max_tokens, 8192);
     assert.equal(model.config.model, 'GigaChat-2-Pro');
     assert.equal(model.config.timeout, 300);
@@ -434,13 +475,13 @@ test('reserves response and message framing tokens and rejects over-budget or in
     const source = '# Готовый MDX';
     model.choice = patch([]);
 
-    model.tokenCounts = [{ tokens: 928 }, { tokens: 118624 }];
+    model.tokenCounts = [{ tokens: 928 }, { tokens: 118424 }, { tokens: 200 }];
     assert.deepEqual(await service.fix({ source }), { fixedSource: source, changes: [] });
     for (const [tokenCounts, status] of [
-        [[{ tokens: 928 }, { tokens: 118625 }], 413],
-        [[{ tokens: 928 }], 502],
-        [[{ tokens: 928 }, { tokens: -1 }], 502],
-        [[{ tokens: 928 }, { tokens: '1200' }], 502],
+        [[{ tokens: 928 }, { tokens: 118425 }, { tokens: 200 }], 413],
+        [[{ tokens: 928 }, { tokens: 1200 }], 502],
+        [[{ tokens: 928 }, { tokens: -1 }, { tokens: 200 }], 502],
+        [[{ tokens: 928 }, { tokens: '1200' }, { tokens: 200 }], 502],
     ]) {
         model.tokenCounts = tokenCounts;
         const result = await service.fix({ source });
@@ -453,7 +494,7 @@ test('reserves response and message framing tokens and rejects over-budget or in
 test('reports provider HTTP 413 as a context limit', (t) => withTestCredential(async () => {
     const source = '# Исходный текст';
     const overBudget = createModelFixture();
-    overBudget.model.tokenCounts = [{ tokens: 100 }, { tokens: 128000 }];
+    overBudget.model.tokenCounts = [{ tokens: 100 }, { tokens: 128000 }, { tokens: 200 }];
     const expected = await overBudget.service.fix({ source });
     assert.equal(expected.status, 413);
 
