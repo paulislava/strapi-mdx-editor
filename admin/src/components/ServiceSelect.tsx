@@ -59,7 +59,7 @@ export function ServiceSelect({
       disabled={disabled}
       onChange={(value: string | number) => onChange(String(value))}
     >
-      <SingleSelectOption value={ALL_SERVICES}>Не выбран</SingleSelectOption>
+      <SingleSelectOption value={ALL_SERVICES}>Все сервисы</SingleSelectOption>
       {services.map((service) => (
         <SingleSelectOption key={service.id} value={service.id}>
           {service.label}

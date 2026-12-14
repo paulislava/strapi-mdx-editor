@@ -230,7 +230,7 @@ test('multiple services switch both preview and manifest and restore a personal 
     assert.equal(rawProps.previewUrl, 'https://help.example/story');
     assert.deepEqual(rawProps.components, { help: [] });
     assert.ok(rawProps.toolbarActions);
-    const select = () => rawProps.toolbarActions.props.children.props.children[1];
+    const select = () => rawProps.toolbarActions.props.children[1];
     await act(async () => select().props.onChange('portal'));
     assert.equal(rawProps.previewUrl, 'https://portal.example/story');
     assert.deepEqual(rawProps.components, { portal: [] });

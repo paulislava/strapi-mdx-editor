@@ -10,7 +10,7 @@ import type { AutoFixAdapter, FixResult } from '@paulislava/mdx-editor';
 import { PLUGIN_ID } from '../../pluginId';
 import { useAuth, useFetchClient, type InputProps } from '@strapi/strapi/admin';
 
-const { Field, Flex } = DesignSystem;
+const { Field, VisuallyHidden } = DesignSystem;
 const AUTOFIX_WAIT_MS = 31 * 60_000;
 const AUTOFIX_POLL_MS = 1_500;
 
@@ -281,15 +281,15 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
               toolbarActions={
                 services && services.length > 1 ? (
                   <Field.Root name={`${name}-preview-service`}>
-                    <Flex gap={2}>
+                    <VisuallyHidden>
                       <Field.Label>Сервис</Field.Label>
-                      <ServiceSelect
-                        services={services}
-                        value={service}
-                        onChange={selectService}
-                        label="Сервис"
-                      />
-                    </Flex>
+                    </VisuallyHidden>
+                    <ServiceSelect
+                      services={services}
+                      value={service}
+                      onChange={selectService}
+                      label="Сервис"
+                    />
                   </Field.Root>
                 ) : undefined
               }
