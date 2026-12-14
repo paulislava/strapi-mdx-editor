@@ -1,5 +1,6 @@
 import type { Core } from '@strapi/strapi';
 import { PLUGIN_ID } from './pluginId';
+import { registerFragmentContentApi } from './fragments/content-api';
 import { createSaveGuardMiddleware } from './validation/save-guard-middleware';
 
 const register = ({ strapi }: { strapi: Core.Strapi }) => {
@@ -10,6 +11,7 @@ const register = ({ strapi }: { strapi: Core.Strapi }) => {
   // `as any`: тип Middleware в @strapi/types — сложный условный тип по всем
   // action-ам Document Service, который нецелесообразно повторять вручную здесь.
   strapi.documents.use(createSaveGuardMiddleware(strapi) as any);
+  registerFragmentContentApi(strapi);
 };
 
 export default register;

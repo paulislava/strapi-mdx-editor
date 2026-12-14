@@ -89,6 +89,10 @@ const { createSaveGuardMiddleware } = loadTypeScript(
     '../constants': {
       getConfigValue: (key) => (key === 'validateKnownComponents' ? validateKnownComponents : true),
     },
+    '../fragments/mdx-fields': loadTypeScript('server/src/fragments/mdx-fields.ts'),
+    '../fragments/expand': loadTypeScript('server/src/fragments/expand.ts', {
+      '../constants': { fragmentTypeId: 'plugin::mdx.fragment' },
+    }),
     './components-whitelist': {
       getKnownMdxComponents: async () => {
         whitelistRequests++;

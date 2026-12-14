@@ -1,5 +1,5 @@
 import { ServiceConfig, TypeConfig, getConfigValue } from '../constants';
-import { isMdxManifest } from './mdx-manifest';
+import { isMdxManifest, type MdxManifest } from './mdx-manifest';
 
 /**
  * Тот же mdx-components.json (typesUrl/typesConfigs), что уже используется в
@@ -16,7 +16,7 @@ let cache: { expiresAt: number; components: Set<string> | null } | null = null;
 const fetchStandComponents = async (
   url: string | URL,
   authHeader?: string
-): Promise<Record<string, unknown> | null> => {
+): Promise<MdxManifest | null> => {
   try {
     const result = await fetch(url, {
       headers: {
@@ -45,7 +45,7 @@ const fetchStandComponents = async (
   }
 };
 
-const fetchAllComponents = async (): Promise<Record<string, unknown> | null> => {
+const fetchAllComponents = async (): Promise<MdxManifest | null> => {
   const services = getConfigValue<Record<string, ServiceConfig>>('services');
   const configuredServices = Object.values(services || {});
   if (configuredServices.length > 0) {
@@ -66,7 +66,7 @@ const fetchAllComponents = async (): Promise<Record<string, unknown> | null> => 
       })
     );
     if (manifests.some((manifest) => !manifest)) return null;
-    return Object.assign({}, ...manifests);
+    return Object.assign(Object.create(null), ...manifests);
   }
   const configUrl: string = getConfigValue('typesUrl');
   const authHeader: string = getConfigValue('typesAuthHeader');
@@ -84,7 +84,7 @@ const fetchAllComponents = async (): Promise<Record<string, unknown> | null> => 
       })
     );
 
-    const merged = Object.assign({}, ...componentInfos.filter(Boolean));
+    const merged = Object.assign(Object.create(null), ...componentInfos);
 
     return Object.keys(merged).length > 0 ? merged : null;
   }

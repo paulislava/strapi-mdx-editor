@@ -37,7 +37,6 @@
     "@paulislava/mdx-editor-frontend": "3.0.0",
     "@strapi/design-system": "^2.0.0-rc.11",
     "@strapi/icons": "^2.0.0-rc.11",
-    "deepmerge": "4.3.1",
     "gigachat": "0.0.18",
     "install": "0.13.0",
     "patch-package": "8.0.0",

@@ -1,7 +1,6 @@
 import { ServiceConfig, TypeConfig, getConfigValue } from '../constants';
 import { PLUGIN_ID } from '../pluginId';
-import merge from 'deepmerge';
-import { isMdxManifest } from '../validation/mdx-manifest';
+import { isMdxManifest, mergeMdxManifests } from '../validation/mdx-manifest';
 
 const fetchStandComponents = async (url: string | URL, authHeader?: string) => {
   try {
@@ -81,11 +80,7 @@ export default () => ({
           return fetchStandComponents(url, source.authHeader);
         })
       );
-      ctx.send(
-        requested === undefined
-          ? manifests.filter(Boolean).reduce((acc, current) => merge(acc, current), {})
-          : manifests[0]
-      );
+      ctx.send(requested === undefined ? mergeMdxManifests(manifests) : manifests[0]);
       return;
     }
     const configUrl: string = getConfigValue('typesUrl');
@@ -98,7 +93,7 @@ export default () => ({
     }
 
     if (typesConfigs && Array.isArray(typesConfigs) && typesConfigs.length > 0) {
-      const componentInfos: Record<string, any>[] = await Promise.all(
+      const componentInfos = await Promise.all(
         typesConfigs.map(async (config) => {
           const typesUrl = new URL(config.url);
           if (config.authProxyToken) {
@@ -109,10 +104,7 @@ export default () => ({
         })
       );
 
-      const mergedComponentInfos = componentInfos
-        .filter(Boolean)
-        .reduce((acc, current) => merge(acc, current), {});
-      ctx.send(mergedComponentInfos);
+      ctx.send(mergeMdxManifests(componentInfos));
 
       return;
     } else if (!configUrl) {

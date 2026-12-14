@@ -23,6 +23,16 @@ export type MdxCompileResult = {
   error: MdxCompileError | null;
 };
 
+export const getMdxCompileError = (error: any): MdxCompileError => {
+  const point = error?.place?.start || error?.place;
+  return {
+    message: typeof error?.message === 'string' ? error.message : 'Не удалось разобрать MDX',
+    line: error?.line ?? point?.line,
+    column: error?.column ?? point?.column,
+    place: error?.place,
+  };
+};
+
 export const checkMdxCompiles = async (
   source: string | null | undefined,
   knownComponents: Set<string> | null
@@ -36,16 +46,7 @@ export const checkMdxCompiles = async (
     const { compileMdx } = await import('@paulislava/mdx-editor-frontend/compiler');
     await compileMdx(source, { knownComponents, unknownComponents: 'error' });
     return { ok: true, error: null };
-  } catch (error: any) {
-    const point = error?.place?.start || error?.place;
-    return {
-      ok: false,
-      error: {
-        message: typeof error?.message === 'string' ? error.message : 'Не удалось разобрать MDX',
-        line: error?.line ?? point?.line,
-        column: error?.column ?? point?.column,
-        place: error?.place,
-      },
-    };
+  } catch (error) {
+    return { ok: false, error: getMdxCompileError(error) };
   }
 };

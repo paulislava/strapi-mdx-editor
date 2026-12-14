@@ -120,11 +120,64 @@ test('supplemental legacy manifests join only the default aggregate and save whi
 test('malformed manifests are unavailable to the editor and fail open on save', async () => {
   config = { services };
   global.strapi = { log: { warn() {} } };
-  for (const malformed of [[], null, { Broken: {} }, { Broken: null }, { Broken: [null] }]) {
+  for (const malformed of [
+    [], null, { Broken: {} }, { Broken: null }, { Broken: [null] },
+    { Broken: [{ name: 'value', possibleValues: [0], valueDescriptions: [{ value: '0', description: 'Wrong type' }] }] },
+  ]) {
     global.fetch = async url => ({ ok: true, json: async () => new URL(url).hostname === 'alpha.test' ? { Valid: [] } : malformed });
     assert.deepEqual(await invoke('index'), { Valid: [] });
     assert.equal(await invoke('index', { service: 'beta' }), null);
     whitelist.resetKnownMdxComponentsCache();
     assert.equal(await whitelist.getKnownMdxComponents(), null);
   }
+});
+
+test('mixed manifests keep component and prop documentation and merge both versions of props', async () => {
+  config = { services };
+  global.strapi = { log: { warn() {} } };
+  const modern = {
+    Card: {
+      description: 'Карточка',
+      attributes: [
+        { name: 'title', type: 'string', description: 'Заголовок' },
+        { name: 'columns', type: 'enum', possibleValues: [0] },
+      ],
+    },
+    Legacy: [{ name: 'first' }],
+  };
+  const legacy = {
+    Card: [{ name: 'title', type: 'string' }, { name: 'columns', type: 'enum', possibleValues: [2] }, { name: 'theme' }],
+    Legacy: [{ name: 'second' }],
+  };
+  global.fetch = async (url) => ({ ok: true, json: async () => new URL(url).hostname === 'alpha.test' ? modern : legacy });
+  assert.deepEqual(await invoke('index', { service: 'alpha' }), modern);
+  assert.deepEqual(await invoke('index'), {
+    Card: {
+      description: 'Карточка',
+      attributes: [
+        { name: 'title', type: 'string', description: 'Заголовок' },
+        { name: 'columns', type: 'enum', possibleValues: [0, 2] },
+        { name: 'theme' },
+      ],
+    },
+    Legacy: [{ name: 'first' }, { name: 'second' }],
+  });
+  whitelist.resetKnownMdxComponentsCache();
+  assert.deepEqual(await whitelist.getKnownMdxComponents(), new Set(['Card', 'Legacy']));
+});
+
+test('legacy-shaped entries keep typed enum value descriptions from multiple services', async () => {
+  config = { services };
+  const alpha = { Card: [{ name: 'theme', possibleValues: ['', 0, '0'], valueDescriptions: [
+    { value: '', description: 'Пустая тема' }, { value: 0, description: 'Числовая тема' },
+  ] }] };
+  const beta = { Card: [{ name: 'theme', possibleValues: ['0', false], valueDescriptions: [
+    { value: '0', description: 'Строковая тема' }, { value: false, description: 'Без темы' },
+  ] }] };
+  global.fetch = async (url) => ({ ok: true, json: async () => new URL(url).hostname === 'alpha.test' ? alpha : beta });
+  assert.deepEqual(await invoke('index', { service: 'alpha' }), alpha);
+  assert.deepEqual(await invoke('index'), { Card: [{ name: 'theme', possibleValues: ['', 0, '0', false], valueDescriptions: [
+    { value: '', description: 'Пустая тема' }, { value: 0, description: 'Числовая тема' },
+    { value: '0', description: 'Строковая тема' }, { value: false, description: 'Без темы' },
+  ] }] });
 });

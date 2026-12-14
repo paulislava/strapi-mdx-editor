@@ -12,7 +12,7 @@ const ts = packageRequire('typescript');
 const { errors } = packageRequire('@strapi/utils');
 function loadActual(relative, bindings = {}) {
   const original = path.join(packageDir, 'server/src/validation', relative + '.ts');
-  const virtual = path.join(depsDir, 'server/src/validation', `__contract_${relative}.cjs`);
+  const virtual = path.join(depsDir, 'server/src/validation', path.dirname(relative), `__contract_${path.basename(relative)}.cjs`);
   const mod = new Module(virtual, module);
   mod.filename = virtual;
   mod.paths = Module._nodeModulePaths(path.dirname(virtual));
@@ -25,10 +25,13 @@ function loadActual(relative, bindings = {}) {
 }
 const checker = loadActual('mdx-compile-check');
 const dbMapper = loadActual('db-error-mapper');
+const constants = { getConfigValue: () => true, fragmentTypeId: 'plugin::mdx.fragment' };
 const { createSaveGuardMiddleware } = loadActual('save-guard-middleware', {
   './mdx-compile-check': checker,
   './db-error-mapper': dbMapper,
-  '../constants': { getConfigValue: () => true },
+  '../constants': constants,
+  '../fragments/mdx-fields': loadActual('../fragments/mdx-fields'),
+  '../fragments/expand': loadActual('../fragments/expand', { '../constants': constants }),
   './components-whitelist': { getKnownMdxComponents: async () => new Set() },
 });
 const component = 'sections.mdx';

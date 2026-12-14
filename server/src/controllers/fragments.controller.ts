@@ -8,6 +8,7 @@ export default () => ({
     const fragments = strapi.plugin(PLUGIN_ID).service('fragments');
     const body = await fragments.findMany(query);
 
+    ctx.set('Cache-Control', 'no-store');
     ctx.send(body);
   },
 

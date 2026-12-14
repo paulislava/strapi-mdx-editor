@@ -1,130 +1,21 @@
 import type { Core } from '@strapi/strapi';
 import { errors } from '@strapi/utils';
 
-import { getConfigValue } from '../constants';
-import { checkMdxCompiles } from './mdx-compile-check';
+import { fragmentTypeId, getConfigValue } from '../constants';
+import { createFragmentExpander } from '../fragments/expand';
+import {
+  findMdxFields,
+  getMdxFieldPopulation,
+  mergeMdxPublicationData,
+  type MdxField,
+} from '../fragments/mdx-fields';
+import { checkMdxCompiles, getMdxCompileError } from './mdx-compile-check';
 import { getKnownMdxComponents } from './components-whitelist';
 import { mapDatabaseError } from './db-error-mapper';
 
-const MDX_CUSTOM_FIELD = 'plugin::mdx.mdx';
 const MDX_ACTIONS = ['create', 'update', 'publish'];
 
 type FieldError = { path: (string | number)[]; message: string };
-type MdxField = { path: (string | number)[]; value: string };
-
-// В исходном schema.json атрибут объявлен как {"type": "customField", "customField": "plugin::mdx.mdx"},
-// но на рантайме Strapi нормализует его в реальный тип колонки (registered в customFields.register
-// как "richtext") — т.е. contentType.attributes.MDX.type становится "richtext", а не "customField".
-// Проверено на живом Strapi: единственный надёжный маркер на рантайме — сам customField,
-// поэтому type здесь намеренно не проверяем (проверка type === 'customField' никогда не
-// срабатывает и молча отключает всю MDX-валидацию).
-const isMdxAttribute = (attribute: unknown): boolean =>
-  !!attribute &&
-  typeof attribute === 'object' &&
-  (attribute as { customField?: string }).customField === MDX_CUSTOM_FIELD;
-
-const hasMdxAttributes = (
-  attributes: Record<string, any> | undefined,
-  visitedComponents = new Set<string>()
-): boolean => {
-  if (!attributes) {
-    return false;
-  }
-
-  for (const attribute of Object.values(attributes)) {
-    if (!attribute || typeof attribute !== 'object') {
-      continue;
-    }
-
-    if (isMdxAttribute(attribute)) {
-      return true;
-    }
-
-    const componentUids =
-      attribute.type === 'component'
-        ? [attribute.component]
-        : attribute.type === 'dynamiczone'
-          ? attribute.components
-          : [];
-
-    for (const componentUid of componentUids || []) {
-      if (!componentUid || visitedComponents.has(componentUid)) {
-        continue;
-      }
-
-      visitedComponents.add(componentUid);
-
-      if (hasMdxAttributes(strapi.getModel(componentUid)?.attributes, visitedComponents)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-};
-
-const findMdxFields = (
-  attributes: Record<string, any> | undefined,
-  data: Record<string, unknown> | undefined,
-  pathPrefix: (string | number)[],
-  mdxFields: MdxField[]
-) => {
-  if (!attributes || !data || typeof data !== 'object') {
-    return;
-  }
-
-  for (const [name, attribute] of Object.entries(attributes)) {
-    if (!attribute || typeof attribute !== 'object') {
-      continue;
-    }
-
-    const value = data[name];
-
-    if (value === undefined || value === null) {
-      continue;
-    }
-
-    if (isMdxAttribute(attribute)) {
-      if (typeof value === 'string' && value.trim()) {
-        mdxFields.push({ path: [...pathPrefix, name], value });
-      }
-      continue;
-    }
-
-    if (attribute.type === 'component') {
-      const componentSchema = strapi.getModel(attribute.component);
-
-      if (!componentSchema) {
-        continue;
-      }
-
-      if (attribute.repeatable) {
-        (Array.isArray(value) ? value : []).forEach((item, index) => {
-          findMdxFields(componentSchema.attributes, item, [...pathPrefix, name, index], mdxFields);
-        });
-      } else {
-        findMdxFields(
-          componentSchema.attributes,
-          value as Record<string, unknown>,
-          [...pathPrefix, name],
-          mdxFields
-        );
-      }
-      continue;
-    }
-
-    if (attribute.type === 'dynamiczone' && Array.isArray(value)) {
-      value.forEach((item, index) => {
-        const componentUid = item && item.__component;
-        const componentSchema = componentUid && strapi.getModel(componentUid);
-
-        if (componentSchema) {
-          findMdxFields(componentSchema.attributes, item, [...pathPrefix, name, index], mdxFields);
-        }
-      });
-    }
-  }
-};
 
 // ---------------------------------------------------------------------------
 // Проактивная проверка длины string-полей — ЛЮБЫХ, в т.ч. вложенных в компоненты
@@ -228,14 +119,20 @@ const findOverlongStringFields = (
 const validateMdxFields = async (
   mdxFields: MdxField[],
   fieldErrors: FieldError[],
-  getKnownComponentsOnce: () => Promise<Set<string> | null>
+  getKnownComponentsOnce: () => Promise<Set<string> | null>,
+  expand: (source: string) => Promise<string>
 ) => {
   for (const { path, value } of mdxFields) {
-    const knownComponents = await getKnownComponentsOnce();
-    const result = await checkMdxCompiles(value, knownComponents);
+    let error;
+    try {
+      const expanded = await expand(value);
+      const knownComponents = await getKnownComponentsOnce();
+      error = (await checkMdxCompiles(expanded, knownComponents)).error;
+    } catch (expansionError) {
+      error = getMdxCompileError(expansionError);
+    }
 
-    if (!result.ok && result.error) {
-      const error = result.error;
+    if (error) {
       const location =
         error.line !== undefined
           ? ` (строка ${error.line}${
@@ -281,9 +178,9 @@ export const createSaveGuardMiddleware = (strapi: Core.Strapi) => {
       findOverlongStringFields(contentType.attributes, params.data || {}, [], fieldErrors);
     }
 
-    const hasMdxFields = hasMdxAttributes(contentType.attributes);
+    const { hasMdx, populate } = getMdxFieldPopulation(strapi, contentType.attributes);
 
-    if (hasMdxFields) {
+    if (hasMdx) {
       let cachedKnownComponents: Set<string> | null | undefined;
       const getKnownComponentsOnce = async () => {
         if (cachedKnownComponents === undefined) {
@@ -295,67 +192,71 @@ export const createSaveGuardMiddleware = (strapi: Core.Strapi) => {
         return cachedKnownComponents;
       };
 
+      const expandFragments = createFragmentExpander(strapi);
+      const ownerDocumentId = uid === fragmentTypeId ? params.documentId : undefined;
+      const validate = (fields: MdxField[]) =>
+        validateMdxFields(fields, fieldErrors, getKnownComponentsOnce, (source) =>
+          expandFragments(source, { ownerDocumentId })
+        );
+
+      const incoming = params.data ?? {};
+      const incomingMdxFields = findMdxFields(strapi, contentType.attributes, incoming);
+
       if (action === 'create') {
-        const mdxFields: MdxField[] = [];
-        findMdxFields(contentType.attributes, params.data || {}, [], mdxFields);
-        await validateMdxFields(mdxFields, fieldErrors, getKnownComponentsOnce);
+        await validate(incomingMdxFields);
       }
 
-      if (action === 'update') {
-        const incoming = (params.data || {}) as Record<string, unknown>;
-        const incomingMdxFields: MdxField[] = [];
-        findMdxFields(contentType.attributes, incoming, [], incomingMdxFields);
+      const draftQuery = {
+        documentId: params.documentId,
+        status: 'draft' as const,
+        locale: params.locale,
+        populate: populate as never,
+      };
 
-        if (incomingMdxFields.length > 0) {
-          let current: Record<string, unknown> = {};
+      if (action === 'update' && (incomingMdxFields.length > 0 || params.status === 'published')) {
+        let current: Record<string, unknown> | null = null;
 
-          try {
-            current =
-              (await strapi.documents(uid).findOne({
-                documentId: params.documentId,
-                status: 'draft',
-                locale: params.locale,
-                populate: '*' as never,
-              })) || {};
-          } catch (error) {
-            strapi.log.warn(
-              `[mdx validation] Не удалось получить текущий черновик ${uid}/${params.documentId} для сравнения: ${error}`
-            );
-          }
+        try {
+          current = await strapi.documents(uid).findOne(draftQuery);
+        } catch (error) {
+          if (params.status === 'published') throw error;
+          strapi.log.warn(
+            `[mdx validation] Не удалось получить текущий черновик ${uid}/${params.documentId} для сравнения: ${error}`
+          );
+        }
 
-          const currentMdxFields: MdxField[] = [];
-          findMdxFields(contentType.attributes, current, [], currentMdxFields);
+        if (params.status === 'published') {
+          const merged = mergeMdxPublicationData(strapi, contentType.attributes, current, incoming);
+          await validate(findMdxFields(strapi, contentType.attributes, merged));
+        } else {
           const currentValues = new Map(
-            currentMdxFields.map((field) => [JSON.stringify(field.path), field.value])
+            findMdxFields(strapi, contentType.attributes, current).map((field) => [
+              JSON.stringify(field.path),
+              field.value,
+            ])
           );
-          const changed = incomingMdxFields.filter(
-            (field) => currentValues.get(JSON.stringify(field.path)) !== field.value
+          await validate(
+            incomingMdxFields.filter(
+              (field) => currentValues.get(JSON.stringify(field.path)) !== field.value
+            )
           );
-
-          await validateMdxFields(changed, fieldErrors, getKnownComponentsOnce);
         }
       }
 
       if (action === 'publish') {
-        let current: Record<string, unknown> = {};
-
-        try {
-          current =
-            (await strapi.documents(uid).findOne({
-              documentId: params.documentId,
-              status: 'draft',
-              locale: params.locale,
-              populate: '*' as never,
-            })) || {};
-        } catch (error) {
-          strapi.log.warn(
-            `[mdx validation] Не удалось получить черновик ${uid}/${params.documentId} перед публикацией: ${error}`
-          );
+        const drafts =
+          params.locale === '*'
+            ? await strapi.documents(uid).findMany({
+                status: draftQuery.status,
+                locale: draftQuery.locale,
+                populate: draftQuery.populate,
+                filters: { documentId: params.documentId },
+              })
+            : await strapi.documents(uid).findOne(draftQuery);
+        const entries = Array.isArray(drafts) ? drafts : [drafts];
+        for (const draft of entries) {
+          await validate(findMdxFields(strapi, contentType.attributes, draft));
         }
-
-        const mdxFields: MdxField[] = [];
-        findMdxFields(contentType.attributes, current, [], mdxFields);
-        await validateMdxFields(mdxFields, fieldErrors, getKnownComponentsOnce);
       }
     }
 

@@ -5,12 +5,33 @@ import { useParams } from 'react-router-dom';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { ALL_SERVICES, ServiceSelect, useMdxServices } from '../ServiceSelect';
 import { Editor as RawEditor, Fragment, MdxComponents } from '@paulislava/mdx-editor';
-import type { AutoFixAdapter, FixResult, HeadingSelectProps } from '@paulislava/mdx-editor';
+import type {
+  AddAttributeProps,
+  AttributeCheckboxProps,
+  AttributeDialogProps,
+  AttributeInputProps,
+  AttributeSelectProps,
+  AttributeTooltipProps,
+  AutoFixAdapter,
+  FixResult,
+  HeadingSelectProps,
+} from '@paulislava/mdx-editor';
 
 import { PLUGIN_ID } from '../../pluginId';
 import { useAuth, useFetchClient, type InputProps } from '@strapi/strapi/admin';
 
-const { Field, SingleSelect, SingleSelectOption, VisuallyHidden } = DesignSystem;
+const {
+  Checkbox,
+  Combobox,
+  ComboboxOption,
+  Field,
+  Modal,
+  SingleSelect,
+  SingleSelectOption,
+  TextInput,
+  Tooltip,
+  VisuallyHidden,
+} = DesignSystem;
 const AUTOFIX_WAIT_MS = 31 * 60_000;
 const AUTOFIX_POLL_MS = 1_500;
 
@@ -54,6 +75,117 @@ function HeadingSelect({ value, options, onChange, disabled }: HeadingSelectProp
     </Field.Root>
   );
 }
+
+function AttributeSelect({ id, label, value, options, disabled, onChange }: AttributeSelectProps) {
+  return (
+    <Field.Root name={id} id={id} data-mdx-native-control>
+      <VisuallyHidden>
+        <Field.Label>{label}</Field.Label>
+      </VisuallyHidden>
+      <SingleSelect
+        aria-label={label}
+        value={`attribute:${value}`}
+        size="S"
+        disabled={disabled}
+        onChange={(next: string | number) => onChange(String(next).slice('attribute:'.length))}
+      >
+        {options.map((option) => (
+          <SingleSelectOption key={option.value} value={`attribute:${option.value}`}>
+            {option.label}
+          </SingleSelectOption>
+        ))}
+      </SingleSelect>
+    </Field.Root>
+  );
+}
+
+function AddAttribute({ id, label, options, disabled, onChange }: AddAttributeProps) {
+  const [query, setQuery] = useState('');
+  const add = (name?: string) => {
+    if (name) onChange(name);
+    setQuery('');
+  };
+
+  return (
+    <Field.Root name={id} id={id} data-mdx-native-control>
+      <VisuallyHidden>
+        <Field.Label>{label}</Field.Label>
+      </VisuallyHidden>
+      <Combobox
+        aria-label={label}
+        placeholder={label}
+        size="S"
+        disabled={disabled}
+        value=""
+        textValue={query}
+        onTextValueChange={setQuery}
+        onChange={add}
+        creatable
+        createMessage={(name: string) => `Добавить «${name}»`}
+        onCreateOption={add}
+      >
+        {options.map((option) => (
+          <ComboboxOption key={option.value} value={option.value} textValue={option.label}>
+            {option.label}
+          </ComboboxOption>
+        ))}
+      </Combobox>
+    </Field.Root>
+  );
+}
+
+function AttributeDialog({ title, children, onClose }: AttributeDialogProps) {
+  return (
+    <Modal.Root
+      open
+      onOpenChange={(open: boolean) => {
+        if (!open) onClose();
+      }}
+    >
+      <Modal.Content aria-modal="true" aria-describedby={undefined}>
+        <Modal.Header closeLabel="Закрыть атрибуты">
+          <Modal.Title>{title}</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>{children}</Modal.Body>
+      </Modal.Content>
+    </Modal.Root>
+  );
+}
+
+const attributeControls = {
+  add: AddAttribute,
+  input: ({ id, label, type, value, disabled, onChange }: AttributeInputProps) => (
+    <Field.Root name={id} id={id} data-mdx-native-control>
+      <TextInput
+        aria-label={label}
+        type={type}
+        value={value}
+        disabled={disabled}
+        onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+          onChange(event.currentTarget.value)
+        }
+      />
+    </Field.Root>
+  ),
+  select: AttributeSelect,
+  tooltip: ({ text, children }: AttributeTooltipProps) => (
+    <Tooltip label={text} side="top">
+      {children}
+    </Tooltip>
+  ),
+  checkbox: ({ id, checked, indeterminate, label, disabled, onChange }: AttributeCheckboxProps) => (
+    <Checkbox
+      id={id}
+      aria-label={label}
+      checked={indeterminate ? 'indeterminate' : checked}
+      disabled={disabled}
+      onCheckedChange={
+        onChange ? (next: boolean | 'indeterminate') => onChange(next === true) : undefined
+      }
+    />
+  ),
+  dialog: AttributeDialog,
+};
 
 function renderHeadingSelect(props: HeadingSelectProps) {
   return <HeadingSelect {...props} />;
@@ -106,22 +238,21 @@ const EditorWrapper = styled.div`
   }
 `;
 
-let globalFragments: Fragment[] = [];
 let fragmentsPromise: Promise<Fragment[]> | null = null;
 
-const getFragments = async () => {
-  if (globalFragments.length > 0) {
-    return Promise.resolve(globalFragments);
+const getFragments = () => {
+  if (!fragmentsPromise) {
+    fragmentsPromise = fetch(`/${PLUGIN_ID}/fragments`, { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Не удалось загрузить фрагменты MDX');
+        const data: unknown = await response.json();
+        if (!Array.isArray(data)) throw new Error('Некорректный каталог фрагментов MDX');
+        return data as Fragment[];
+      })
+      .finally(() => {
+        fragmentsPromise = null;
+      });
   }
-
-  if (fragmentsPromise) {
-    return fragmentsPromise;
-  }
-
-  fragmentsPromise = fetch(`/${PLUGIN_ID}/fragments`).then(async (res) => {
-    globalFragments = await res.json();
-    return globalFragments;
-  });
 
   return fragmentsPromise;
 };
@@ -157,7 +288,7 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
     { attribute, defaultEditor, defaultService, disabled, label, name, onChange, required, value },
     _ref
   ) => {
-    const { slug } = useParams<{ slug: string }>();
+    const { slug, id } = useParams<{ slug: string; id: string }>();
     const userId = useAuth('MdxEditor', ({ user }) => user?.id);
     // Repeatable component positions can differ between documents of the same collection.
     const fieldPath = name.split('.').filter((part) => !/^\d+$/.test(part));
@@ -209,14 +340,51 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
       return () => observer.disconnect();
     }, [name, label]);
 
-    const [fragments, setFragments] = useState<Fragment[]>(globalFragments);
+    const [fragments, setFragments] = useState<Fragment[]>([]);
+    const fieldFragments = useMemo(
+      () =>
+        slug === `plugin::${PLUGIN_ID}.fragment` && id
+          ? fragments.filter((fragment) => fragment.documentId !== id)
+          : fragments,
+      [slug, id, fragments]
+    );
     const [manifest, setManifest] = useState<{
       service: string;
       components: MdxComponents | null;
     }>();
 
     useEffect(() => {
-      getFragments().then(setFragments);
+      let mounted = true;
+      const refresh = () => {
+        getFragments()
+          .then((next) => {
+            if (!mounted) return;
+            setFragments((previous) =>
+              previous.length === next.length &&
+              previous.every((item, index) => {
+                const fragment = next[index];
+                return (
+                  item.documentId === fragment.documentId &&
+                  item.Title === fragment.Title &&
+                  item.Content === fragment.Content &&
+                  item.Description === fragment.Description &&
+                  item.Preview?.url === fragment.Preview?.url
+                );
+              })
+                ? previous
+                : next
+            );
+          })
+          .catch(() => {
+            /* Keep the last catalogue after a temporary failure. */
+          });
+      };
+      refresh();
+      window.addEventListener('focus', refresh);
+      return () => {
+        mounted = false;
+        window.removeEventListener('focus', refresh);
+      };
     }, []);
 
     useEffect(() => {
@@ -319,7 +487,7 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
               value={value}
               disabled={disabled}
               required={required}
-              fragments={fragments}
+              fragments={fieldFragments}
               onChange={handleChange}
               components={manifest && manifest.service === service ? manifest.components : null}
               previewUrl={previewService?.storybookUrl ?? process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
@@ -339,6 +507,7 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
                 ) : undefined
               }
               visualModeEnabled
+              attributeControls={attributeControls}
               renderHeadingSelect={renderHeadingSelect}
               defaultVisualMode={initialMode !== 'mdx'}
               onVisualModeChange={savePreference}

@@ -8,6 +8,7 @@ const { JSDOM } = require('jsdom');
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' });
 global.window = dom.window; global.document = dom.window.document; global.navigator = dom.window.navigator; global.MutationObserver = dom.window.MutationObserver;
 global.DocumentFragment = dom.window.DocumentFragment;
+global.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = require('react-dom/client');
 const { act } = require('react-dom/test-utils');
@@ -307,6 +308,32 @@ test('Strapi provides an icon-only design-system heading dropdown to the visual 
     assert.match(trigger.getAttribute('aria-label'), /Заголовок 2/);
     const labelledBy = trigger.getAttribute('aria-labelledby');
     assert.ok(!labelledBy || !labelledBy.split(' ').some(id => document.getElementById(id)?.textContent.includes('Содержимое')));
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test('Strapi uses its design-system checkbox for attribute flags', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    let toggled = false;
+    const checkbox = rawProps.attributeControls.checkbox({
+      checked: false, indeterminate: true, label: 'Флаг: bold',
+      onChange() { toggled = true; },
+    });
+    assert.equal(checkbox.type, require('@strapi/design-system').Checkbox);
+    await act(async () => root.render(themed(checkbox)));
+    const control = container.querySelector('[role="checkbox"][aria-label="Флаг: bold"]');
+    assert.ok(control && !control.disabled);
+    assert.equal(control.getAttribute('aria-checked'), 'mixed');
+    await act(async () => control.click());
+    assert.equal(toggled, true);
   } finally {
     await act(async () => root.unmount());
     container.remove();
