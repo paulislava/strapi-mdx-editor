@@ -56,16 +56,21 @@ type ExpansionOptions = {
   onUnavailable?: (error: FragmentReferenceError) => void;
 };
 
-export function createFragmentExpander(strapi: Core.Strapi) {
-  const lookups = new Map<string, Promise<{ Content?: string | null } | null>>();
+export type FragmentReader = (documentId: string) => Promise<{ Content?: string | null } | null>;
+
+export const readFragmentContent = (strapi: Core.Strapi, documentId: string) =>
+  strapi.db.query(fragmentTypeId).findOne({ where: { documentId }, select: ['Content'] });
+
+export function createFragmentExpander(
+  strapi: Core.Strapi,
+  read: FragmentReader = (documentId) => readFragmentContent(strapi, documentId)
+) {
+  const lookups = new Map<string, ReturnType<FragmentReader>>();
 
   function findFragment(documentId: string) {
     let lookup = lookups.get(documentId);
     if (!lookup) {
-      lookup = strapi.db.query(fragmentTypeId).findOne({
-        where: { documentId },
-        select: ['Content'],
-      });
+      lookup = read(documentId);
       lookups.set(documentId, lookup);
     }
     return lookup;

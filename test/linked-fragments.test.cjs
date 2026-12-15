@@ -67,7 +67,13 @@ const marker = (id) => `{/* mdx-fragment:${id} */}`;
 function fixture() {
   const middleware = [];
   const extensions = [];
-  const fragments = new Map();
+  const versions = new Map();
+  const fragments = new class extends Map {
+    set(id, content) {
+      versions.set(id, (versions.get(id) ?? 0) + 1);
+      return super.set(id, content);
+    }
+  }();
   const requestedFragments = [];
   const content = {};
   const warnings = [];
@@ -93,11 +99,22 @@ function fixture() {
     requestContext: { get: () => content.request },
     documents,
     db: {
+      inTransaction: () => content.transaction === true,
+      transaction: async (callback) => {
+        assert.equal(content.transaction, true);
+        return callback({ onCommit: (notify) => (content.commit = notify) });
+      },
       query: (uid) => ({
-        findOne: async ({ where }) => {
+        findOne: async ({ where, select }) => {
           assert.equal(uid, fragmentUid);
-          requestedFragments.push(where.documentId);
-          return fragments.has(where.documentId) ? { Content: fragments.get(where.documentId) } : null;
+          const { documentId } = where;
+          if (select.includes('Content')) requestedFragments.push(documentId);
+          if (!fragments.has(documentId)) return null;
+          const fragment = { id: documentId, updatedAt: String(versions.get(documentId)), Content: fragments.get(documentId) };
+          if (where.Content && fragment.Content !== where.Content.$eq) return null;
+          const selected = Object.fromEntries(select.map((key) => [key, fragment[key]]));
+          await content.beforeFragmentRead?.(documentId, select);
+          return selected;
         },
       }),
     },
@@ -116,6 +133,7 @@ function fixture() {
     fragments,
     requestedFragments,
     warnings,
+    versions,
     async invoke(action, contentType, params, result) {
       let index = 0;
       const ctx = { action, contentType, uid: contentType.uid, params };
@@ -164,6 +182,106 @@ test('REST expands nested references from fresh fragment values while administra
   h.content.request = request('content-api', '/api/articles');
   const second = await h.invoke('findMany', article, {}, [original]);
   assert.equal(second[0].Content, '## Раздел\n\nНовая редакция');
+  assert.deepEqual([...h.requestedFragments].sort(), ['inner', 'inner', 'outer']);
+});
+
+test('REST and GraphQL share raw fragments by ID and invalidate only the changed fragment', async () => {
+  const h = fixture();
+  h.fragments.set('outer', marker('inner'));
+  h.fragments.set('inner', 'Старый');
+  h.fragments.set('other', 'Независимый');
+  const source = [marker('outer'), marker('other')].join('\n\n');
+  h.content.request = request('content-api', '/api/articles/doc');
+  assert.equal((await h.invoke('findOne', article, {}, { Content: source })).Content, 'Старый\n\nНезависимый');
+  h.content.request = request('content-api', '/gql', 'POST');
+  const resolve = h.graphqlResolver('Article.Content');
+  assert.equal(await resolve(source), 'Старый\n\nНезависимый');
+  assert.deepEqual(h.requestedFragments, ['outer', 'inner', 'other']);
+
+  h.content.request = request('admin', '/content-manager');
+  const previousVersion = h.versions.get('inner');
+  h.fragments.set('inner', 'Новый');
+  h.versions.set('inner', previousVersion);
+  await h.invoke('update', fragmentType, { documentId: 'inner' }, { documentId: 'inner' });
+  h.content.request = request('content-api', '/gql', 'POST');
+  assert.equal(await resolve(source), 'Новый\n\nНезависимый');
+  assert.deepEqual(h.requestedFragments, ['outer', 'inner', 'other', 'inner']);
+
+  h.content.request = request('admin', '/content-manager');
+  h.fragments.delete('inner');
+  await h.invoke('delete', fragmentType, { documentId: 'inner' }, { documentId: 'inner' });
+  h.content.request = request('content-api', '/gql', 'POST');
+  assert.match(await resolve(source), /^\s*Независимый$/);
+  assert.deepEqual(h.requestedFragments, ['outer', 'inner', 'other', 'inner', 'inner']);
+});
+
+test('a fragment edit invalidates a shared read that was still loading', async () => {
+  const h = fixture();
+  h.fragments.set('inner', 'Старый');
+  let started;
+  let resume;
+  const loading = new Promise((resolve) => { started = resolve; });
+  const waitForWrite = new Promise((resolve) => { resume = resolve; });
+  h.content.beforeFragmentRead = async (id, select) => {
+    if (id !== 'inner' || !select.includes('Content')) return;
+    h.content.beforeFragmentRead = undefined;
+    started();
+    await waitForWrite;
+  };
+  h.content.request = request('content-api', '/gql', 'POST');
+  const resolve = h.graphqlResolver('Article.Content');
+  const first = resolve(marker('inner'));
+  await loading;
+
+  h.content.request = request('content-api', '/gql', 'POST');
+  const second = resolve(marker('inner'));
+  await Promise.resolve();
+  assert.deepEqual(h.requestedFragments, ['inner']);
+
+  h.content.request = request('admin', '/content-manager');
+  h.fragments.set('inner', 'Новый');
+  await h.invoke('update', fragmentType, { documentId: 'inner' }, { documentId: 'inner' });
+  resume();
+  assert.deepEqual(await Promise.all([first, second]), ['Новый', 'Новый']);
+  assert.deepEqual(h.requestedFragments, ['inner', 'inner']);
+});
+
+test('a same-timestamp write from another process refreshes the cached fragment', async () => {
+  const h = fixture();
+  const resolve = h.graphqlResolver('Article.Content');
+  h.content.request = request('content-api', '/gql', 'POST');
+  h.fragments.set('known', 'Старый');
+  assert.equal(await resolve(marker('known')), 'Старый');
+  const previousVersion = h.versions.get('known');
+
+  h.fragments.set('known', 'Новый');
+  h.versions.set('known', previousVersion);
+  h.content.request = request('content-api', '/gql', 'POST');
+  assert.equal(await resolve(marker('known')), 'Новый');
+  assert.deepEqual(h.requestedFragments, ['known', 'known']);
+});
+
+test('fragment content observed inside a rolled-back transaction never enters the shared cache', async () => {
+  const h = fixture();
+  h.fragments.set('inner', 'Сохранённый');
+  const resolve = h.graphqlResolver('Article.Content');
+  h.content.request = request('content-api', '/gql', 'POST');
+  assert.equal(await resolve(marker('inner')), 'Сохранённый');
+
+  const previousVersion = h.versions.get('inner');
+  h.content.transaction = true;
+  h.fragments.set('inner', 'Несохранённый');
+  h.versions.set('inner', previousVersion);
+  await h.invoke('update', fragmentType, { documentId: 'inner' }, { documentId: 'inner' });
+  assert.equal(await resolve(marker('inner')), 'Несохранённый');
+  assert.equal(typeof h.content.commit, 'function');
+
+  h.fragments.set('inner', 'Сохранённый');
+  h.versions.set('inner', previousVersion);
+  h.content.transaction = false;
+  h.content.request = request('content-api', '/gql', 'POST');
+  assert.equal(await resolve(marker('inner')), 'Сохранённый');
+  assert.deepEqual(h.requestedFragments, ['inner', 'inner']);
 });
 
 test('GraphQL expands root and component MDX scalars and keeps code, inline comments, and other field types', async () => {

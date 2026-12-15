@@ -1,24 +1,37 @@
 import type { Core } from '@strapi/strapi';
 import { errors } from '@strapi/utils';
 
+import { fragmentTypeId } from '../constants';
+import { createFragmentContentCache } from './content-cache';
 import { createFragmentExpander, mayContainFragmentReference } from './expand';
 import { findMdxFields, isMdxAttribute } from './mdx-fields';
 
 const restActions = new Set(['findOne', 'findFirst', 'findMany', 'create', 'update']);
+const fragmentMutations = new Set([
+  'create',
+  'clone',
+  'update',
+  'delete',
+  'publish',
+  'unpublish',
+  'discardDraft',
+]);
 
 export function registerFragmentContentApi(strapi: Core.Strapi) {
   const graphql = strapi.plugin('graphql');
   const graphqlEndpoint = graphql?.config('endpoint') ?? '/graphql';
+  const cache = createFragmentContentCache(strapi);
   const requestExpanders = new WeakMap<object, ReturnType<typeof createFragmentExpander>>();
 
   async function expand(value: unknown): Promise<unknown> {
     if (typeof value !== 'string' || !mayContainFragmentReference(value)) return value;
 
     const request = strapi.requestContext.get();
-    let resolver = request && requestExpanders.get(request);
+    const inTransaction = strapi.db.inTransaction?.();
+    let resolver = request && !inTransaction && requestExpanders.get(request);
     if (!resolver) {
-      resolver = createFragmentExpander(strapi);
-      if (request) requestExpanders.set(request, resolver);
+      resolver = createFragmentExpander(strapi, inTransaction ? undefined : cache.read);
+      if (request && !inTransaction) requestExpanders.set(request, resolver);
     }
 
     try {
@@ -37,9 +50,34 @@ export function registerFragmentContentApi(strapi: Core.Strapi) {
     }
   }
 
-  strapi.documents.use((async ({ action, contentType }, next) => {
+  strapi.documents.use((async ({ action, contentType, params }, next) => {
     const result = await next();
     const request = strapi.requestContext.get();
+    if (contentType.uid === fragmentTypeId && fragmentMutations.has(action)) {
+      const ids = new Set<string>();
+      if (params && 'documentId' in params && typeof params.documentId === 'string') {
+        ids.add(params.documentId);
+      }
+      if (
+        result &&
+        typeof result === 'object' &&
+        'documentId' in result &&
+        typeof result.documentId === 'string'
+      ) {
+        ids.add(result.documentId);
+      }
+      if (ids.size) {
+        const invalidate = () => {
+          ids.forEach(cache.invalidate);
+          if (request) requestExpanders.delete(request);
+        };
+        if (strapi.db.inTransaction?.()) {
+          await strapi.db.transaction(({ onCommit }) => onCommit(invalidate));
+        } else {
+          invalidate();
+        }
+      }
+    }
     if (
       request?.state.route?.info?.type !== 'content-api' ||
       request.request.path.replace(/\/$/, '') === graphqlEndpoint ||
