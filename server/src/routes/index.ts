@@ -1,6 +1,18 @@
 export default [
   {
     method: 'GET',
+    path: '/collection-service/:uid',
+    handler: 'collectionService.find',
+    config: { policies: ['admin::isAuthenticatedAdmin'] },
+  },
+  {
+    method: 'PUT',
+    path: '/collection-service/:uid',
+    handler: 'collectionService.update',
+    config: { policies: ['admin::isAuthenticatedAdmin'] },
+  },
+  {
+    method: 'GET',
     path: '/services',
     handler: 'components.services',
     config: {

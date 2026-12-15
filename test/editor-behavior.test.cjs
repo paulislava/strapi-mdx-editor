@@ -12,6 +12,14 @@ global.Event = dom.window.Event;
 global.CustomEvent = dom.window.CustomEvent;
 global.NodeFilter = dom.window.NodeFilter;
 global.HTMLInputElement = dom.window.HTMLInputElement;
+global.Node = dom.window.Node;
+global.Element = dom.window.Element;
+global.HTMLElement = dom.window.HTMLElement;
+dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+global.IntersectionObserver = class {
+  observe() {}
+  disconnect() {}
+};
 global.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = require('react-dom/client');
@@ -28,6 +36,7 @@ let accountId = 17;
 let configuredServices = [];
 const manifestRequests = [];
 let model = 'api::article.article';
+let routeParams = {};
 const post = async (path, body) => {
   requests.push({ path, body });
   return { data: { id: 'c1443027-a139-46c6-9517-330ab2e3a42d' } };
@@ -35,6 +44,9 @@ const post = async (path, body) => {
 let readResult = async () => ({ data: { fixedSource: '<div />', changes: [] } });
 const get = async (path) => {
   if (path === '/mdx/services') return { data: configuredServices };
+  if (path.startsWith('/mdx/collection-service/')) {
+    return { data: { hasMdx: true, schemaService: 'help', viewService: 'portal' } };
+  }
   requests.push({ path });
   return readResult();
 };
@@ -52,7 +64,7 @@ Module._load = function(request, parent, isMain) {
     useAuth: (_name, select) => select({ user: { id: accountId } }),
     useNotification: () => ({ toggleNotification }),
   };
-  if (request === 'react-router-dom') return { useParams: () => ({ slug: model }) };
+  if (request === 'react-router-dom') return { useParams: () => ({ slug: model, ...routeParams }) };
   if (request === '../ErrorBoundary') return { ErrorBoundary: ({ children }) => children };
   return originalLoad.apply(this, arguments);
 };
@@ -313,6 +325,72 @@ test('Content-Type Builder attaches the conditional service picker to the MDX sc
   assert.equal(typeof pickers.get('mdx-editor-mode-select'), 'function');
 });
 
+test('Content-Type Builder shows the MDX service for single and collection types when several services are configured', async () => {
+  const plugin = require('../admin/src/index.ts').default;
+  const inputs = new Map();
+  let contentTypeForm;
+  plugin.bootstrap({
+    getPlugin: id => id === 'content-type-builder' ? { apis: { forms: {
+      components: { add: entry => inputs.set(entry.id, entry.component) },
+      extendContentType: extension => { contentTypeForm = extension.form; },
+    } } } : undefined,
+  });
+  assert.ok(contentTypeForm, 'Content-Type Builder должен расширить настройки типа контента');
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    for (const kind of ['singleType', 'collectionType']) {
+      configuredServices = [
+        { id: 'gigachat-help', label: 'Помощь', storybookUrl: 'https://help.example/story' },
+        { id: 'gigachat-blog', label: 'Блог', storybookUrl: 'https://blog.example/story' },
+      ];
+      const input = contentTypeForm.advanced({ data: { kind } }).find(
+        entry => entry.name === 'pluginOptions.mdx.service',
+      );
+      assert.ok(input);
+      assert.equal(input.intlLabel.defaultMessage, 'Сервис MDX');
+      const Picker = inputs.get(input.type);
+      assert.equal(typeof Picker, 'function');
+      const changes = [];
+      await act(async () => root.render(themed(React.createElement(Picker, {
+        key: kind, name: input.name, value: 'gigachat-help', onChange: event => changes.push(event),
+      }))));
+      assert.equal(container.querySelector('label')?.textContent, 'Сервис MDX');
+      const trigger = container.querySelector('[role="combobox"]');
+      assert.equal(trigger?.textContent.trim(), 'gigachat-help (Помощь)');
+      const choose = async (label) => {
+        await act(async () => trigger.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+        const option = [...document.querySelectorAll('[role="option"]')].find(
+          item => item.textContent.trim() === label,
+        );
+        assert.ok(option);
+        await act(async () => option.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+      };
+      await choose('gigachat-blog (Блог)');
+      await choose('Все сервисы');
+      assert.deepEqual(changes.map(({ target }) => target), [
+        { name: 'pluginOptions.mdx.service', value: 'gigachat-blog', type: 'select' },
+        { name: 'pluginOptions.mdx.service', value: null, type: 'select' },
+      ]);
+      await act(async () => root.render(themed(React.createElement(Picker, {
+        key: kind, name: input.name, onChange() {},
+      }))));
+      assert.equal(container.querySelector('[role="combobox"]')?.textContent.trim(), 'Все сервисы');
+      configuredServices = [configuredServices[0]];
+      await act(async () => root.render(themed(React.createElement(Picker, {
+        key: `${kind}-one-service`, name: input.name, onChange() {},
+      }))));
+      assert.equal(container.querySelector('[role="combobox"]'), null);
+    }
+  } finally {
+    configuredServices = [];
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
 test('Strapi provides an icon-only design-system heading dropdown to the visual editor', async () => {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -417,5 +495,44 @@ test('Strapi uses its design-system checkbox for attribute flags', async () => {
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+test('nested MDX inherits the root collection service and updates from the page sidebar', async () => {
+  configuredServices = [
+    { id: 'help', label: 'Помощь', storybookUrl: 'https://help.example/story' },
+    { id: 'portal', label: 'Портал', storybookUrl: 'https://portal.example/story' },
+    { id: 'blog', label: 'Блог', storybookUrl: 'https://blog.example/story', defaultStorybook: true },
+  ];
+  const root = createRoot(document.createElement('div'));
+  const plugin = require('../admin/src/index.ts').default;
+  let panel;
+  plugin.bootstrap({ getPlugin: () => ({ apis: { addEditViewSidePanel: ([item]) => { panel = item; } } }) });
+  const field = (options) => themed(React.createElement(Editor, {
+    name: 'sections.0.inner.2.Content', attribute: { type: 'richtext', options }, onChange() {},
+  }));
+  try {
+    await act(async () => root.render(field()));
+    assert.equal(rawProps.previewUrl, 'https://portal.example/story');
+    assert.equal(typeof panel, 'function');
+    const { writePageService } = require('../admin/src/components/CollectionService.tsx');
+    routeParams = { id: 'create' };
+    await act(async () => root.render(field()));
+    await act(async () => writePageService(17, model, undefined, '__all__'));
+    assert.equal(rawProps.previewUrl, 'https://blog.example/story');
+    routeParams = { id: 'existing' };
+    await act(async () => root.render(field()));
+    assert.equal(rawProps.previewUrl, 'https://portal.example/story');
+    await act(async () => writePageService(17, model, 'existing', '__all__'));
+    assert.equal(rawProps.previewUrl, 'https://blog.example/story');
+    await act(async () => root.render(field({ defaultService: 'help' })));
+    assert.equal(rawProps.previewUrl, 'https://help.example/story');
+    await act(async () => rawProps.toolbarActions.props.children[1].props.onChange('portal'));
+    assert.equal(rawProps.previewUrl, 'https://portal.example/story');
+  } finally {
+    await act(async () => root.unmount());
+    window.localStorage.clear();
+    configuredServices = [];
+    routeParams = {};
   }
 });

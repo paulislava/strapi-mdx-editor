@@ -9,6 +9,7 @@ export interface MdxService {
   id: string;
   label: string;
   storybookUrl: string;
+  defaultStorybook?: boolean;
 }
 
 let pendingServices: Promise<MdxService[]> | undefined;
@@ -44,12 +45,14 @@ export function ServiceSelect({
   onChange,
   disabled,
   label,
+  inheritOption,
 }: {
   services: MdxService[];
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   label: string;
+  inheritOption?: { value: string; label: string };
 }) {
   if (services.length < 2) return null;
   return (
@@ -59,6 +62,9 @@ export function ServiceSelect({
       disabled={disabled}
       onChange={(value: string | number) => onChange(String(value))}
     >
+      {inheritOption && (
+        <SingleSelectOption value={inheritOption.value}>{inheritOption.label}</SingleSelectOption>
+      )}
       <SingleSelectOption value={ALL_SERVICES}>Все сервисы</SingleSelectOption>
       {services.map((service) => (
         <SingleSelectOption key={service.id} value={service.id}>

@@ -56,6 +56,17 @@ export default {
         }
       }
     }
+    for (const key of ['defaultStorybookService', 'defaultTypesService'] as const) {
+      const id = config[key];
+      if (
+        id !== undefined &&
+        (typeof id !== 'string' ||
+          !config.services ||
+          !Object.prototype.hasOwnProperty.call(config.services, id))
+      ) {
+        throw new Error(`config.mdx.${key} should reference a configured service`);
+      }
+    }
     if (config.typesUrl && typeof config.typesUrl !== 'string') {
       throw new Error('config.mdx.typesUrl should be a string or undefined');
     }

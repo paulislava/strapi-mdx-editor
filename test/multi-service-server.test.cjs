@@ -181,3 +181,12 @@ test('legacy-shaped entries keep typed enum value descriptions from multiple ser
     { value: '0', description: 'Строковая тема' }, { value: false, description: 'Без темы' },
   ] }] });
 });
+test('configured defaults select independent preview and component manifests', async () => {
+  config = { services, defaultStorybookService: 'beta', defaultTypesService: 'alpha' };
+  global.fetch = async url => ({ ok: true, json: async () => ({ [new URL(url).hostname]: [] }) });
+  assert.equal((await invoke('services')).find(service => service.defaultStorybook).id, 'beta');
+  assert.deepEqual(await invoke('index'), { 'alpha.test': [] });
+  assert.deepEqual(await invoke('index', { service: 'beta' }), { 'beta.test': [] });
+  assert.throws(() => validator({ services, defaultTypesService: 'missing' }));
+  assert.throws(() => validator({ services, defaultStorybookService: 'missing' }));
+});

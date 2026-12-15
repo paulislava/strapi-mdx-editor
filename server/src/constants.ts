@@ -18,6 +18,8 @@ export type ServiceConfig = {
 
 export type PluginConfig = {
   services?: Record<string, ServiceConfig>;
+  defaultStorybookService?: string;
+  defaultTypesService?: string;
   typesUrl?: string;
   typesAuthProxyToken?: string;
   typesAuthHeader?: string;

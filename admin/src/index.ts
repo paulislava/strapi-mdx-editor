@@ -1,7 +1,9 @@
+import { registerCollectionService, withMdxViewSettings } from './components/CollectionService';
 import { getTranslation } from './utils/getTranslation';
 import { PLUGIN_ID } from './pluginId';
 import { Initializer } from './components/Initializer';
 import { ContentTypeEditorSelect, ContentTypeServiceSelect } from './components/ServiceSelect';
+import { ContentTypeService } from './components/ContentTypeService';
 
 import type { StrapiApp } from '@strapi/strapi/admin';
 
@@ -12,14 +14,31 @@ type RegisteredField = Extract<
 >;
 const serviceInput = 'mdx-service-select';
 const editorModeInput = 'mdx-editor-mode-select';
+const contentTypeServiceInput = 'mdx-content-type-service';
+
 type BuilderForms = {
   components?: {
-    add: (entry: { id: string; component: typeof ContentTypeServiceSelect }) => void;
+    add: (entry: {
+      id: string;
+      component: typeof ContentTypeServiceSelect | typeof ContentTypeService;
+    }) => void;
   };
+  extendContentType?: (extension: {
+    form: {
+      base: () => [];
+      advanced: () => {
+        name: string;
+        type: string;
+        intlLabel: { id: string; defaultMessage: string };
+      }[];
+    };
+  }) => void;
 };
 
 export default {
   register(app: StrapiApp) {
+    // The built-in Content Manager registers its routes before project plugins.
+    app.router?.addRoute(withMdxViewSettings);
     app.customFields.register({
       name: 'mdx',
       pluginId: PLUGIN_ID,
@@ -63,6 +82,7 @@ export default {
   },
 
   bootstrap(app: StrapiApp) {
+    registerCollectionService(app);
     const forms = app.getPlugin('content-type-builder')?.apis?.forms as BuilderForms | undefined;
     forms?.components?.add({
       id: editorModeInput,
@@ -71,6 +91,22 @@ export default {
     forms?.components?.add({
       id: serviceInput,
       component: ContentTypeServiceSelect,
+    });
+    forms?.components?.add({
+      id: contentTypeServiceInput,
+      component: ContentTypeService,
+    });
+    forms?.extendContentType?.({
+      form: {
+        base: () => [],
+        advanced: () => [
+          {
+            name: 'pluginOptions.mdx.service',
+            type: contentTypeServiceInput,
+            intlLabel: { id: 'mdx.contentType.service', defaultMessage: 'Сервис MDX' },
+          },
+        ],
+      },
     });
   },
 

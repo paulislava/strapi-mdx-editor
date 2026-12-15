@@ -4,6 +4,7 @@ import styled from 'styled-components';
 import { useParams } from 'react-router-dom';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { ALL_SERVICES, ServiceSelect, useMdxServices } from '../ServiceSelect';
+import { usePageService, usePageServiceId } from '../CollectionService';
 import { Editor as RawEditor, Fragment, MdxComponents } from '@paulislava/mdx-editor';
 import type {
   AddAttributeProps,
@@ -491,11 +492,27 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
     const [selected, setSelected] = useState<{ key?: string; id: string }>();
     const personalService =
       (selected?.key === serviceKey ? selected?.id : undefined) ?? readPreference(serviceKey);
+    const pageId = usePageServiceId();
+    const pageService = usePageService(
+      services && services.length > 1 ? slug : undefined,
+      pageId,
+      userId
+    );
     const service =
-      [personalService, defaultService, attribute.options?.defaultService].find(
+      [
+        personalService,
+        defaultService,
+        attribute.options?.defaultService,
+        pageService.service,
+        pageService.viewService,
+        pageService.schemaService,
+      ].find(
         (candidate) => candidate === ALL_SERVICES || services?.some((item) => item.id === candidate)
       ) ?? ALL_SERVICES;
-    const previewService = services?.find((item) => item.id === service) ?? services?.[0];
+    const previewService =
+      services?.find((item) => item.id === service) ??
+      services?.find((item) => item.defaultStorybook) ??
+      services?.[0];
     const selectService = (id: string) => {
       setSelected({ key: serviceKey, id });
       writePreference(serviceKey, id);

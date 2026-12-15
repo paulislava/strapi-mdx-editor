@@ -40,6 +40,9 @@ export default () => ({
         id,
         label: service.label || id,
         storybookUrl: service.storybookUrl,
+        ...(getConfigValue<string>('defaultStorybookService') === id
+          ? { defaultStorybook: true }
+          : {}),
       }))
     );
   },
@@ -61,9 +64,13 @@ export default () => ({
         ctx.badRequest('Unknown MDX service');
         return;
       }
-      const selected = requested === undefined ? ids : [requested as string];
+      const defaultTypes = getConfigValue<string>('defaultTypesService');
+      const selected =
+        requested === undefined ? (defaultTypes ? [defaultTypes] : ids) : [requested as string];
       const supplemental =
-        requested === undefined ? getConfigValue<TypeConfig[]>('typesConfigs') || [] : [];
+        requested === undefined && !defaultTypes
+          ? getConfigValue<TypeConfig[]>('typesConfigs') || []
+          : [];
       const sources = [
         ...selected.map((id) => ({
           url: services![id].typesUrl,
