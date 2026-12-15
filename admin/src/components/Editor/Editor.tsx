@@ -14,6 +14,7 @@ import type {
   AttributeInputProps,
   AttributeSelectProps,
   AttributeTooltipProps,
+  LinkActionsProps,
   AutoFixAdapter,
   FixResult,
   HeadingSelectProps,
@@ -143,7 +144,12 @@ function AddAttribute({ id, label, options, disabled, onChange }: AddAttributePr
   );
 }
 
-function AttributeDialog({ title, children, onClose }: AttributeDialogProps) {
+function AttributeDialog({
+  title,
+  closeLabel = 'Закрыть атрибуты',
+  children,
+  onClose,
+}: AttributeDialogProps) {
   return (
     <Modal.Root
       open
@@ -152,7 +158,7 @@ function AttributeDialog({ title, children, onClose }: AttributeDialogProps) {
       }}
     >
       <Modal.Content aria-modal="true" aria-describedby={undefined}>
-        <Modal.Header closeLabel="Закрыть атрибуты">
+        <Modal.Header closeLabel={closeLabel}>
           <Modal.Title>{title}</Modal.Title>
         </Modal.Header>
         <Modal.Body>{children}</Modal.Body>
@@ -272,6 +278,19 @@ const WrappingAttributeInput = styled(Textarea)`
 `;
 
 const attributeControls = {
+  linkActions: ({ onClose, onRemove }: LinkActionsProps) => (
+    <Flex justifyContent="flex-end" gap={2}>
+      {onRemove && (
+        <Button variant="danger-light" type="button" onClick={onRemove}>
+          Удалить ссылку
+        </Button>
+      )}
+      <Button variant="tertiary" type="button" onClick={onClose}>
+        Отмена
+      </Button>
+      <Button type="submit">Применить</Button>
+    </Flex>
+  ),
   confirmDiscard: ConfirmAttributeDiscard,
   add: AddAttribute,
   apply: ({ disabled, onClick }: AttributeApplyProps) => (
@@ -319,10 +338,19 @@ const attributeControls = {
       {children}
     </Tooltip>
   ),
-  checkbox: ({ id, checked, indeterminate, label, disabled, onChange }: AttributeCheckboxProps) => (
+  checkbox: ({
+    id,
+    checked,
+    indeterminate,
+    label,
+    describedBy,
+    disabled,
+    onChange,
+  }: AttributeCheckboxProps) => (
     <Checkbox
       id={id}
       aria-label={label}
+      aria-describedby={describedBy}
       checked={indeterminate ? 'indeterminate' : checked}
       disabled={disabled}
       onCheckedChange={
