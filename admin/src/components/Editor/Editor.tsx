@@ -1,6 +1,6 @@
 import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as DesignSystem from '@strapi/design-system';
-import { ExternalLink } from '@strapi/icons';
+import { Check, ExternalLink } from '@strapi/icons';
 import styled from 'styled-components';
 import { useParams } from 'react-router-dom';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -133,12 +133,17 @@ function AttributeSelect({
         aria-invalid={errorId ? true : undefined}
         aria-describedby={errorId}
         value={`attribute:${value}`}
-        textValue={query ?? selectedLabel}
+        textValue={open ? query ?? '' : selectedLabel}
+        placeholder={open ? 'Поиск значения' : 'Не выбрано'}
         filterValue={query ?? ''}
         open={open}
         onOpenChange={(next: boolean) => {
           setOpen(next);
           if (!next) setQuery(undefined);
+        }}
+        onClick={() => setOpen(true)}
+        onFocus={(event: React.FocusEvent<HTMLInputElement>) => {
+          if (!open) event.currentTarget.select();
         }}
         onInputChange={(event: React.ChangeEvent<HTMLInputElement>) => {
           setQuery(event.currentTarget.value);
@@ -174,8 +179,12 @@ function AttributeSelect({
             key={option.value}
             value={`attribute:${option.value}`}
             textValue={option.label}
+            aria-selected={option.value === value}
           >
-            {option.label}
+            <Flex tag="span" justifyContent="space-between" gap={2}>
+              {option.label}
+              {option.value === value && <Check aria-hidden="true" />}
+            </Flex>
           </ComboboxOption>
         ))}
       </Combobox>

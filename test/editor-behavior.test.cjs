@@ -861,6 +861,12 @@ test('enum attribute control searches labels and supports typed strings only whe
     await render(false);
     const input = container.querySelector('input[role="combobox"]');
     assert.ok(input, 'search uses a text input');
+    assert.equal(input.value, 'Не выбрано');
+    await act(async () => input.click());
+    assert.equal(input.value, '');
+    assert.deepEqual([...document.querySelectorAll('[role="option"]')].map(option => option.textContent),
+      ['Не выбрано', 'Тёмный', 'Синий']);
+    assert.equal(document.querySelector('[role="option"][aria-selected="true"]')?.textContent, 'Не выбрано');
     const type = (value) => act(async () => {
       input.focus();
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
