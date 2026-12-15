@@ -20,6 +20,7 @@ import type {
   AttributeCheckboxProps,
   AttributeDialogProps,
   AttributeDiscardProps,
+  AttributeValidationProps,
   AttributeInputProps,
   AttributeSelectProps,
   AttributeTooltipProps,
@@ -456,6 +457,44 @@ function ConfirmAttributeDiscard({ onCancel, onDiscard }: AttributeDiscardProps)
   );
 }
 
+function ConfirmAttributeValidation({
+  errors,
+  sourceMode,
+  onCancel,
+  onContinue,
+}: AttributeValidationProps) {
+  return (
+    <Dialog.Root open onOpenChange={(open: boolean) => !open && onCancel()}>
+      <Dialog.Content>
+        <Dialog.Header>Ошибки MDX</Dialog.Header>
+        <Dialog.Body>
+          <Dialog.Description>
+            {sourceMode ? 'MDX откроется в режиме кода.' : 'После изменения появятся новые ошибки.'}
+          </Dialog.Description>
+          <Flex as="ol" direction="column" alignItems="stretch" gap={2}>
+            {errors.map(({ message, line }, index) => (
+              <Typography key={`${index}-${message}`} as="li">
+                {line ? `Строка ${line}. ` : ''}
+                {message}
+              </Typography>
+            ))}
+          </Flex>
+        </Dialog.Body>
+        <Dialog.Footer>
+          <Dialog.Cancel>
+            <Button variant="default">Вернуться к правкам</Button>
+          </Dialog.Cancel>
+          <Dialog.Action>
+            <Button variant="danger" onClick={onContinue}>
+              Всё равно применить
+            </Button>
+          </Dialog.Action>
+        </Dialog.Footer>
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+}
+
 const WrappingAttributeInput = styled(Textarea)`
   &&& {
     min-height: 5.4rem;
@@ -501,6 +540,7 @@ const attributeControls = {
     </Flex>
   ),
   confirmDiscard: ConfirmAttributeDiscard,
+  confirmValidation: ConfirmAttributeValidation,
   add: AddAttribute,
   apply: ({ disabled, hasFieldErrors, onClick }: AttributeApplyProps) => (
     <div data-mdx-native-control>
@@ -703,11 +743,6 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
     const { slug, id } = useParams<{ slug: string; id: string }>();
     const userId = useAuth('MdxEditor', ({ user }) => user?.id);
     const { toggleNotification } = useNotification();
-    const notifyAttributePreviewError = useCallback(
-      (message: string) =>
-        toggleNotification({ type: 'danger', message: `Ошибка предпросмотра MDX. ${message}` }),
-      [toggleNotification]
-    );
     // Repeatable component positions can differ between documents of the same collection.
     const fieldPath = name.split('.').filter((part) => !/^\d+$/.test(part));
     const preferenceKey =
@@ -962,8 +997,6 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
         previewUrl={
           prPreviewUrl ?? previewService?.storybookUrl ?? process.env.STRAPI_ADMIN_MDX_PREVIEW_URL
         }
-        attributePreviewKey={JSON.stringify([slug, id, manifestKey])}
-        onAttributePreviewError={notifyAttributePreviewError}
         renderErrorsDialog={MdxErrorsDialog}
         toolbarActions={
           services && (services.length > 1 || services[0]?.prStorybookUrl) ? (

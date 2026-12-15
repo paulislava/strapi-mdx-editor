@@ -155,20 +155,32 @@ test('Strapi enables the visual mode for its MDX field', async () => {
   }
 });
 
-test('Strapi displays a native error toast for new attribute preview errors', async () => {
-  const root = createRoot(document.createElement('div'));
+test('Strapi displays new attribute validation errors with a cancel and an apply action', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const calls = [];
   try {
     await act(async () => root.render(themed(React.createElement(Editor, {
       name: 'MDX', attribute: { type: 'richtext' }, onChange() {},
     }))));
-    rawProps.onAttributePreviewError('Неизвестный тон Badge');
-    assert.deepEqual(notifications, [{
-      type: 'danger',
-      message: 'Ошибка предпросмотра MDX. Неизвестный тон Badge',
-    }]);
+    const Confirm = rawProps.attributeControls.confirmValidation;
+    await act(async () => root.render(themed(React.createElement(Confirm, {
+      errors: [{ message: 'Неизвестный тон Badge', line: 3 }],
+      sourceMode: false,
+      onCancel: () => calls.push('cancel'),
+      onContinue: () => calls.push('apply'),
+    }))));
+    const dialog = document.querySelector('[role="alertdialog"]');
+    assert.ok(dialog);
+    assert.match(dialog.textContent, /Строка 3.*Неизвестный тон Badge/);
+    const buttons = [...dialog.querySelectorAll('button')];
+    assert.deepEqual(buttons.map(button => button.textContent), ['Вернуться к правкам', 'Всё равно применить']);
+    await act(async () => buttons[1].click());
+    assert.ok(calls.includes('apply'));
   } finally {
-    notifications.length = 0;
     await act(async () => root.unmount());
+    container.remove();
   }
 });
 
