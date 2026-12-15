@@ -536,3 +536,33 @@ test('nested MDX inherits the root collection service and updates from the page 
     routeParams = {};
   }
 });
+
+test('component insertion uses a Strapi modal with a searchable Strapi combobox', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    const { attributeControls } = rawProps;
+    await act(async () => root.render(themed(attributeControls.dialog({
+      title: 'Вставить компонент',
+      closeLabel: 'Закрыть вставку компонента',
+      children: attributeControls.componentPicker({
+        options: [{ label: 'Таблица блога', value: 'BlogTable' }],
+        onChange: () => assert.fail('Открытие поиска не должно вставлять компонент'),
+      }),
+      onClose() {},
+    }))));
+    const modal = document.querySelector('[role="dialog"]');
+    assert.ok(modal);
+    assert.equal(modal.querySelector('h2').textContent, 'Вставить компонент');
+    const search = modal.querySelector('input[role="combobox"]');
+    assert.equal(search?.getAttribute('placeholder'), 'Найти компонент');
+    assert.equal(modal.querySelector('label').textContent, 'Компонент');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

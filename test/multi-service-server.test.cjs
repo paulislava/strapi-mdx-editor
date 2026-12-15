@@ -122,6 +122,7 @@ test('malformed manifests are unavailable to the editor and fail open on save', 
   global.strapi = { log: { warn() {} } };
   for (const malformed of [
     [], null, { Broken: {} }, { Broken: null }, { Broken: [null] },
+    { Broken: [{ name: 'title', required: 'yes' }] },
     { Broken: [{ name: 'value', possibleValues: [0], valueDescriptions: [{ value: '0', description: 'Wrong type' }] }] },
   ]) {
     global.fetch = async url => ({ ok: true, json: async () => new URL(url).hostname === 'alpha.test' ? { Valid: [] } : malformed });
@@ -139,7 +140,7 @@ test('mixed manifests keep component and prop documentation and merge both versi
     Card: {
       description: 'Карточка',
       attributes: [
-        { name: 'title', type: 'string', description: 'Заголовок' },
+        { name: 'title', type: 'string', description: 'Заголовок', required: true },
         { name: 'columns', type: 'enum', possibleValues: [0] },
       ],
     },
@@ -155,7 +156,7 @@ test('mixed manifests keep component and prop documentation and merge both versi
     Card: {
       description: 'Карточка',
       attributes: [
-        { name: 'title', type: 'string', description: 'Заголовок' },
+        { name: 'title', type: 'string', description: 'Заголовок', required: true },
         { name: 'columns', type: 'enum', possibleValues: [0, 2] },
         { name: 'theme' },
       ],
@@ -181,6 +182,21 @@ test('legacy-shaped entries keep typed enum value descriptions from multiple ser
     { value: '0', description: 'Строковая тема' }, { value: false, description: 'Без темы' },
   ] }] });
 });
+test('merged manifests keep required metadata without duplicating an undocumented prop', async () => {
+  config = { services };
+  global.fetch = async (url) => ({
+    ok: true,
+    json: async () => ({
+      Card: new URL(url).hostname === 'alpha.test'
+        ? [{ name: 'title', required: true, possibleTypes: ['string'] }]
+        : [{ name: 'title', possibleTypes: ['number'] }],
+    }),
+  });
+  assert.deepEqual(await invoke('index'), {
+    Card: [{ name: 'title', required: true, possibleTypes: ['string', 'number'] }],
+  });
+});
+
 test('configured defaults select independent preview and component manifests', async () => {
   config = { services, defaultStorybookService: 'beta', defaultTypesService: 'alpha' };
   global.fetch = async url => ({ ok: true, json: async () => ({ [new URL(url).hostname]: [] }) });

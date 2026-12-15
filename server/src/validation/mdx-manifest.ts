@@ -3,6 +3,7 @@ type ValueDescription = { value: string | number | boolean; description: string 
 type Attribute = Record<string, unknown> & {
   name: string;
   description?: string;
+  required?: boolean;
   possibleValues?: unknown[];
   valueDescriptions?: ValueDescription[];
 };
@@ -25,6 +26,7 @@ function isAttributes(value: unknown): value is Attribute[] {
         isRecord(prop) &&
         typeof prop.name === 'string' &&
         (prop.description === undefined || typeof prop.description === 'string') &&
+        (prop.required === undefined || typeof prop.required === 'boolean') &&
         (prop.possibleValues === undefined || Array.isArray(prop.possibleValues)) &&
         (prop.valueDescriptions === undefined ||
           isValueDescriptions(prop.valueDescriptions, prop.possibleValues))
@@ -69,7 +71,9 @@ function mergeComponents(previous: Component, current: Component): Component {
     (Array.isArray(previous) ? undefined : previous.description);
   if (
     description === undefined &&
-    !props.some((prop) => prop.description || prop.valueDescriptions?.length)
+    !props.some(
+      (prop) => prop.required !== undefined || prop.description || prop.valueDescriptions?.length
+    )
   ) {
     return props;
   }

@@ -87,7 +87,15 @@ function HeadingSelect({ value, options, onChange, disabled }: HeadingSelectProp
   );
 }
 
-function AttributeSelect({ id, label, value, options, disabled, onChange }: AttributeSelectProps) {
+function AttributeSelect({
+  id,
+  label,
+  value,
+  options,
+  disabled,
+  errorId,
+  onChange,
+}: AttributeSelectProps) {
   return (
     <Field.Root name={id} id={id} data-mdx-native-control>
       <VisuallyHidden>
@@ -95,6 +103,8 @@ function AttributeSelect({ id, label, value, options, disabled, onChange }: Attr
       </VisuallyHidden>
       <SingleSelect
         aria-label={label}
+        aria-invalid={errorId ? true : undefined}
+        aria-describedby={errorId}
         value={`attribute:${value}`}
         size="S"
         disabled={disabled}
@@ -138,6 +148,35 @@ function AddAttribute({ id, label, options, disabled, onChange }: AddAttributePr
         {options.map((option) => (
           <ComboboxOption key={option.value} value={option.value} textValue={option.label}>
             {option.label}
+          </ComboboxOption>
+        ))}
+      </Combobox>
+    </Field.Root>
+  );
+}
+
+function ComponentPickerControl({
+  options,
+  onChange,
+}: Pick<AttributeSelectProps, 'options' | 'onChange'>) {
+  const id = React.useId();
+  return (
+    <Field.Root name={id} id={id}>
+      <Field.Label>Компонент</Field.Label>
+      <Combobox
+        placeholder="Найти компонент"
+        noOptionsMessage={() => 'Компоненты не найдены'}
+        onChange={(value?: string) => {
+          if (value) onChange(value);
+        }}
+      >
+        {options.map(({ value, label }) => (
+          <ComboboxOption
+            key={value}
+            value={value}
+            textValue={value === label ? value : `${label} ${value}`}
+          >
+            {label}
           </ComboboxOption>
         ))}
       </Combobox>
@@ -279,6 +318,14 @@ const WrappingAttributeInput = styled(Textarea)`
 `;
 
 const attributeControls = {
+  fieldError: (message: string) => (
+    <Field.Root error={message}>
+      <Field.Error />
+    </Field.Root>
+  ),
+  componentPicker: (props: Pick<AttributeSelectProps, 'options' | 'onChange'>) => (
+    <ComponentPickerControl {...props} />
+  ),
   linkActions: ({ onClose, onRemove }: LinkActionsProps) => (
     <Flex justifyContent="flex-end" gap={2}>
       {onRemove && (
@@ -294,12 +341,12 @@ const attributeControls = {
   ),
   confirmDiscard: ConfirmAttributeDiscard,
   add: AddAttribute,
-  apply: ({ disabled, onClick }: AttributeApplyProps) => (
+  apply: ({ disabled, hasFieldErrors, onClick }: AttributeApplyProps) => (
     <div data-mdx-native-control>
       <Button
         type="button"
         aria-label="Применить атрибуты"
-        variant={disabled ? 'secondary' : 'default'}
+        variant={disabled ? 'secondary' : hasFieldErrors ? 'danger' : 'default'}
         disabled={disabled}
         onClick={onClick}
       >
@@ -307,11 +354,13 @@ const attributeControls = {
       </Button>
     </div>
   ),
-  input: ({ id, label, type, value, disabled, onChange }: AttributeInputProps) => (
+  input: ({ id, label, type, value, disabled, errorId, onChange }: AttributeInputProps) => (
     <Field.Root name={id} id={id} data-mdx-native-control>
       {type === 'text' ? (
         <WrappingAttributeInput
           aria-label={label}
+          aria-invalid={errorId ? true : undefined}
+          aria-describedby={errorId}
           value={value}
           disabled={disabled}
           rows={1}
@@ -323,6 +372,8 @@ const attributeControls = {
       ) : (
         <TextInput
           aria-label={label}
+          aria-invalid={errorId ? true : undefined}
+          aria-describedby={errorId}
           type={type}
           value={value}
           disabled={disabled}
