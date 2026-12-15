@@ -17,6 +17,7 @@ import type {
   AutoFixAdapter,
   FixResult,
   HeadingSelectProps,
+  MdxErrorsDialogProps,
 } from '@paulislava/mdx-editor';
 
 import { PLUGIN_ID } from '../../pluginId';
@@ -29,11 +30,15 @@ const {
   ComboboxOption,
   Dialog,
   Field,
+  Flex,
+  IconButton,
   Modal,
   SingleSelect,
   SingleSelectOption,
   TextInput,
+  Textarea,
   Tooltip,
+  Typography,
   VisuallyHidden,
 } = DesignSystem;
 const AUTOFIX_WAIT_MS = 31 * 60_000;
@@ -118,7 +123,7 @@ function AddAttribute({ id, label, options, disabled, onChange }: AddAttributePr
       <Combobox
         aria-label={label}
         placeholder={label}
-        size="S"
+        size="M"
         disabled={disabled}
         value=""
         textValue={query}
@@ -156,6 +161,79 @@ function AttributeDialog({ title, children, onClose }: AttributeDialogProps) {
   );
 }
 
+function MdxErrorsDialog({
+  errors,
+  canFix,
+  fixIcon,
+  onFix,
+  onFixAll,
+  onClose,
+}: MdxErrorsDialogProps) {
+  return (
+    <Modal.Root
+      open
+      onOpenChange={(open: boolean) => {
+        if (!open) onClose();
+      }}
+    >
+      <Modal.Content aria-describedby={undefined}>
+        <Modal.Header closeLabel="Закрыть ошибки MDX">
+          <Modal.Title>Ошибки MDX</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          {errors.length ? (
+            <Flex as="ol" direction="column" alignItems="stretch" gap={3}>
+              {errors.map((error, index) => (
+                <Flex
+                  as="li"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  gap={4}
+                  key={JSON.stringify(error)}
+                >
+                  <Flex direction="column" alignItems="flex-start" gap={1}>
+                    {error.line && (
+                      <Typography variant="pi" textColor="neutral600">
+                        Строка {error.line}
+                        {error.column ? `, столбец ${error.column}` : ''}
+                      </Typography>
+                    )}
+                    <Typography textColor="neutral800" style={{ overflowWrap: 'anywhere' }}>
+                      {error.message}
+                    </Typography>
+                  </Flex>
+                  {canFix && (
+                    <IconButton
+                      label={`Исправить ошибку ${index + 1}`}
+                      withTooltip
+                      type="button"
+                      onClick={() => onFix(error)}
+                    >
+                      {fixIcon}
+                    </IconButton>
+                  )}
+                </Flex>
+              ))}
+            </Flex>
+          ) : (
+            <Typography textColor="neutral700">Ошибок нет</Typography>
+          )}
+        </Modal.Body>
+        <Modal.Footer>
+          <Modal.Close>
+            <Button variant="tertiary">Закрыть</Button>
+          </Modal.Close>
+          {canFix && (
+            <Button startIcon={fixIcon} disabled={!errors.length} onClick={onFixAll}>
+              Исправить все
+            </Button>
+          )}
+        </Modal.Footer>
+      </Modal.Content>
+    </Modal.Root>
+  );
+}
+
 function ConfirmAttributeDiscard({ onCancel, onDiscard }: AttributeDiscardProps) {
   return (
     <Dialog.Root
@@ -184,6 +262,15 @@ function ConfirmAttributeDiscard({ onCancel, onDiscard }: AttributeDiscardProps)
   );
 }
 
+const WrappingAttributeInput = styled(Textarea)`
+  &&& {
+    min-height: 4rem;
+    max-height: 12rem;
+    field-sizing: content;
+    overflow-wrap: anywhere;
+  }
+`;
+
 const attributeControls = {
   confirmDiscard: ConfirmAttributeDiscard,
   add: AddAttribute,
@@ -202,15 +289,28 @@ const attributeControls = {
   ),
   input: ({ id, label, type, value, disabled, onChange }: AttributeInputProps) => (
     <Field.Root name={id} id={id} data-mdx-native-control>
-      <TextInput
-        aria-label={label}
-        type={type}
-        value={value}
-        disabled={disabled}
-        onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
-          onChange(event.currentTarget.value)
-        }
-      />
+      {type === 'text' ? (
+        <WrappingAttributeInput
+          aria-label={label}
+          value={value}
+          disabled={disabled}
+          rows={1}
+          wrap="soft"
+          onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) =>
+            onChange(event.currentTarget.value)
+          }
+        />
+      ) : (
+        <TextInput
+          aria-label={label}
+          type={type}
+          value={value}
+          disabled={disabled}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+            onChange(event.currentTarget.value)
+          }
+        />
+      )}
     </Field.Root>
   ),
   select: AttributeSelect,
@@ -545,6 +645,7 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
               previewUrl={previewService?.storybookUrl ?? process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
               attributePreviewKey={JSON.stringify([slug, id, service])}
               onAttributePreviewError={notifyAttributePreviewError}
+              renderErrorsDialog={MdxErrorsDialog}
               toolbarActions={
                 services && services.length > 1 ? (
                   <Field.Root name={`${name}-preview-service`}>

@@ -16,14 +16,15 @@ const { EditorState } = require('@codemirror/state');
 const { toggleBlockComment } = require('@codemirror/commands');
 let codeMirrorProps;
 let resolveFormat;
+const noRenderErrors = [];
 const originalLoad = Module._load;
 const testRequire = Module.createRequire(path.resolve(__dirname, '../package.json'));
 Module._load = function(request, parent, isMain) {
   if (request === './Editor.styled') return { __esModule: true, ...Object.fromEntries(['Container','Label','KeysText','KeysLabel','Buttons','ButtonsGroup','ActionButton','EditorContainer'].map(key => [key, 'div'])), BigActionButton: 'button', CodeMirror: React.forwardRef((props, ref) => { codeMirrorProps = props; return null; }) };
   if (request === '../../utils/format') return { __esModule: true, default: () => new Promise(resolve => { resolveFormat = resolve; }) };
   if (request === '../../utils/completions') return { __esModule: true, default: () => null };
-  if (request === '../../utils/mdxLinter') return { __esModule: true, default: () => [] };
-  if (request === '../../hooks/useMdxRenderLinter') return { useMdxRenderLinter: () => ({ renderLinter: [], renderErrors: [] }) };
+  if (request === '../../utils/mdxLinter') return { __esModule: true, default: () => [], getMdxErrors: async () => [] };
+  if (request === '../../hooks/useMdxRenderLinter') return { useMdxRenderLinter: () => ({ renderLinter: [], renderErrors: noRenderErrors }) };
   if (request.includes('FragmentsPopupButton')) return { FragmentsPopupButton: () => null };
   if (request.includes('PreviewPopupButton')) return { PreviewPopupButton: () => null };
   return originalLoad.apply(this, arguments);

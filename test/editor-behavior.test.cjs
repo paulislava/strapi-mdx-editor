@@ -8,6 +8,10 @@ const { JSDOM } = require('jsdom');
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' });
 global.window = dom.window; global.document = dom.window.document; global.navigator = dom.window.navigator; global.MutationObserver = dom.window.MutationObserver;
 global.DocumentFragment = dom.window.DocumentFragment;
+global.Event = dom.window.Event;
+global.CustomEvent = dom.window.CustomEvent;
+global.NodeFilter = dom.window.NodeFilter;
+global.HTMLInputElement = dom.window.HTMLInputElement;
 global.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = require('react-dom/client');
@@ -335,6 +339,58 @@ test('Strapi provides an icon-only design-system heading dropdown to the visual 
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+test('Strapi renders current MDX errors and corrects an individual diagnostic from its modal', async () => {
+  const { DesignSystemProvider } = require('@strapi/design-system');
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    const errors = [{ message: 'Проверьте закрывающий тег', line: 3, column: 6 }];
+    const calls = [];
+    await act(async () => root.render(React.createElement(DesignSystemProvider, { theme: lightTheme }, rawProps.renderErrorsDialog({
+      errors, canFix: true, fixIcon: React.createElement('svg'),
+      onFix(error) { calls.push(error); },
+      onFixAll() { calls.push('all'); },
+      onClose() {},
+    }))));
+    const modal = document.querySelector('[role="dialog"]');
+    assert.match(modal.textContent, /Ошибки MDX/);
+    assert.match(modal.textContent, /Строка 3, столбец 6/);
+    const single = [...modal.querySelectorAll('button')].find(button => button.textContent.includes('Исправить ошибку 1'));
+    assert.ok(single?.querySelector('svg'));
+    await act(async () => single.click());
+    const all = [...modal.querySelectorAll('button')].find(button => button.textContent === 'Исправить все');
+    await act(async () => all.click());
+    assert.deepEqual(calls, [errors[0], 'all']);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test('Strapi uses a wrapping text field for a long JSX attribute', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const url = 'https://example.test/' + 'a'.repeat(240);
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    await act(async () => root.render(themed(rawProps.attributeControls.input({
+      id: 'src', label: 'src', type: 'text', value: url, onChange() {},
+    }))));
+    const field = container.querySelector('textarea[aria-label="src"]');
+    assert.ok(field);
+    assert.equal(field.value, url);
+    assert.equal(field.wrap, 'soft');
+  } finally {
+    await act(async () => root.unmount());
   }
 });
 
