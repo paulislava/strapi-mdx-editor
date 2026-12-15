@@ -1,15 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { Field, SingleSelect, SingleSelectOption } from '@strapi/design-system';
+import {
+  Box,
+  Field,
+  Flex,
+  SingleSelect,
+  SingleSelectOption,
+  VisuallyHidden,
+} from '@strapi/design-system';
+import { CheckCircle } from '@strapi/icons';
+import styled from 'styled-components';
 import { getFetchClient } from '@strapi/strapi/admin';
 import { PLUGIN_ID } from '../pluginId';
 
-export const ALL_SERVICES = '__all__';
+// Keep the persisted value used by earlier versions of the plugin.
+export const DEFAULT_SERVICE = '__all__';
 
 export interface MdxService {
   id: string;
   label: string;
   storybookUrl: string;
   defaultStorybook?: boolean;
+  prStorybookUrl?: string;
 }
 
 let pendingServices: Promise<MdxService[]> | undefined;
@@ -39,6 +50,30 @@ export function useMdxServices() {
   return services;
 }
 
+const JoinedServiceSelect = styled(Flex)`
+  overflow: hidden;
+  border: 1px solid ${({ theme }) => theme.colors.neutral200};
+  border-radius: ${({ theme }) => theme.borderRadius};
+
+  &&& [role='combobox'],
+  && > button {
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  && > button {
+    height: auto;
+    border-inline-start: 1px solid ${({ theme }) => theme.colors.neutral200};
+  }
+
+  && :is([role='combobox'], button):focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.primary600};
+    outline-offset: -2px;
+  }
+`;
+
 export function ServiceSelect({
   services,
   value,
@@ -46,6 +81,8 @@ export function ServiceSelect({
   disabled,
   label,
   inheritOption,
+  inheritedService,
+  settings,
 }: {
   services: MdxService[];
   value: string;
@@ -53,25 +90,48 @@ export function ServiceSelect({
   disabled?: boolean;
   label: string;
   inheritOption?: { value: string; label: string };
+  inheritedService?: string;
+  settings?: React.ReactNode;
 }) {
-  if (services.length < 2) return null;
-  return (
+  if (services.length < 2 && !services[0]?.prStorybookUrl) return null;
+  const select = (
     <SingleSelect
       aria-label={label}
-      value={value}
+      value={services.length === 1 ? services[0].id : value}
       disabled={disabled}
       onChange={(value: string | number) => onChange(String(value))}
     >
       {inheritOption && (
         <SingleSelectOption value={inheritOption.value}>{inheritOption.label}</SingleSelectOption>
       )}
-      <SingleSelectOption value={ALL_SERVICES}>Все сервисы</SingleSelectOption>
-      {services.map((service) => (
-        <SingleSelectOption key={service.id} value={service.id}>
-          {service.label}
-        </SingleSelectOption>
-      ))}
+      {services.length > 1 && !inheritOption && (
+        <SingleSelectOption value={DEFAULT_SERVICE}>По умолчанию</SingleSelectOption>
+      )}
+      {services.map((service) => {
+        const inherited = value === DEFAULT_SERVICE && service.id === inheritedService;
+        return (
+          <SingleSelectOption
+            key={service.id}
+            value={service.id}
+            textValue={service.label}
+            startIcon={inherited ? <CheckCircle aria-hidden="true" /> : undefined}
+          >
+            {service.label}
+            {inherited && <VisuallyHidden> (используется по умолчанию)</VisuallyHidden>}
+          </SingleSelectOption>
+        );
+      })}
     </SingleSelect>
+  );
+  return settings ? (
+    <JoinedServiceSelect alignItems="stretch">
+      <Box flex={1} minWidth={0}>
+        {select}
+      </Box>
+      {settings}
+    </JoinedServiceSelect>
+  ) : (
+    select
   );
 }
 
@@ -90,7 +150,7 @@ export function ContentTypeServiceSelect({ name, value, disabled, onChange }: Bu
       <Field.Label>Сервис по умолчанию</Field.Label>
       <ServiceSelect
         services={services}
-        value={services.find((service) => service.id === value)?.id ?? ALL_SERVICES}
+        value={services.find((service) => service.id === value)?.id ?? DEFAULT_SERVICE}
         onChange={(value) => onChange({ target: { name, value, type: 'select' } })}
         disabled={disabled}
         label="Сервис по умолчанию"

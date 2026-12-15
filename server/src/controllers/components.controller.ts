@@ -1,3 +1,4 @@
+import { isFrontendPrNumber, PR_NUMBER_PLACEHOLDER } from '../../../shared/frontendPr';
 import { ServiceConfig, TypeConfig, getConfigValue } from '../constants';
 import { PLUGIN_ID } from '../pluginId';
 import { isMdxManifest, mergeMdxManifests } from '../validation/mdx-manifest';
@@ -40,20 +41,48 @@ export default () => ({
         id,
         label: service.label || id,
         storybookUrl: service.storybookUrl,
+        ...(service.pr ? { prStorybookUrl: service.pr.storybookUrl } : {}),
         ...(getConfigValue<string>('defaultStorybookService') === id
           ? { defaultStorybook: true }
           : {}),
       }))
     );
   },
+  prComponents: async function fetchPrComponents(ctx: {
+    query?: { service?: unknown; pr?: unknown };
+    set(name: string, value: string): void;
+    send(val: any): void;
+    badRequest(message: string): void;
+  }) {
+    const { service, pr } = ctx.query ?? {};
+    const services = getConfigValue<Record<string, ServiceConfig>>('services');
+    const source =
+      typeof service === 'string' &&
+      services &&
+      Object.prototype.hasOwnProperty.call(services, service)
+        ? services[service].pr
+        : undefined;
+    if (!source || !isFrontendPrNumber(pr)) {
+      ctx.badRequest('Invalid frontend PR or unsupported MDX service');
+      return;
+    }
+    const url = new URL(source.typesUrl.replace(PR_NUMBER_PLACEHOLDER, pr));
+    if (source.authProxyToken) url.searchParams.set(authProxyTokenQuery, source.authProxyToken);
+    ctx.set('Cache-Control', 'private, no-store');
+    ctx.send(await fetchStandComponents(url, source.authHeader));
+  },
   index: async function fetchComponents(ctx: {
-    query?: { service?: unknown };
+    query?: { service?: unknown; pr?: unknown };
     send(val: any): void;
     badRequest(message: string): void;
   }) {
     const services = getConfigValue<Record<string, ServiceConfig>>('services');
     const ids = Object.keys(services || {});
     const requested = ctx.query?.service;
+    if (ctx.query?.pr !== undefined) {
+      ctx.badRequest('Use the authenticated endpoint for frontend PRs');
+      return;
+    }
     if (requested !== undefined || ids.length > 0) {
       if (
         requested !== undefined &&

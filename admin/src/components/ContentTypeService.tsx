@@ -1,6 +1,6 @@
 import React from 'react';
 import { Field } from '@strapi/design-system';
-import { ALL_SERVICES, ServiceSelect, useMdxServices } from './ServiceSelect';
+import { DEFAULT_SERVICE, ServiceSelect, useMdxServices } from './ServiceSelect';
 
 type ContentTypeServiceProps = {
   name: string;
@@ -21,11 +21,11 @@ export function ContentTypeService({ name, value, disabled, onChange }: ContentT
           ...service,
           label: `${service.id} (${service.label})`,
         }))}
-        value={services.find((service) => service.id === value)?.id ?? ALL_SERVICES}
+        value={services.find((service) => service.id === value)?.id ?? DEFAULT_SERVICE}
         onChange={(service) => {
           // The builder merges schema options and keeps the old value when given undefined.
           onChange({
-            target: { name, value: service === ALL_SERVICES ? null : service, type: 'select' },
+            target: { name, value: service === DEFAULT_SERVICE ? null : service, type: 'select' },
           });
         }}
         disabled={disabled}

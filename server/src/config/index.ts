@@ -1,3 +1,4 @@
+import { PR_NUMBER_PLACEHOLDER } from '../../../shared/frontendPr';
 import { PluginConfig } from '../constants';
 
 function parseServices(value: string | undefined): PluginConfig['services'] {
@@ -47,6 +48,31 @@ export default {
             throw new Error(
               `config.mdx.services.${id}.${key} should be an HTTP(S) URL without credentials`
             );
+          }
+        }
+        if (service.pr !== undefined) {
+          if (!service.pr || typeof service.pr !== 'object' || Array.isArray(service.pr)) {
+            throw new Error(`config.mdx.services.${id}.pr should be an object`);
+          }
+          for (const key of ['storybookUrl', 'typesUrl'] as const) {
+            const template = service.pr[key];
+            const field = `config.mdx.services.${id}.pr.${key}`;
+            if (
+              typeof template !== 'string' ||
+              !/^https:\/\/pr-\{pr\}-[a-z0-9-]+\./i.test(template) ||
+              template.split(PR_NUMBER_PLACEHOLDER).length !== 2
+            ) {
+              throw new Error(`${field} should be an HTTPS URL with pr-{pr}- in the hostname`);
+            }
+            const url = new URL(template.replace(PR_NUMBER_PLACEHOLDER, '123'));
+            if (!url.hostname.startsWith('pr-123-') || url.username || url.password) {
+              throw new Error(`${field} should be an HTTPS URL without credentials`);
+            }
+          }
+          for (const key of ['authHeader', 'authProxyToken'] as const) {
+            if (service.pr[key] !== undefined && typeof service.pr[key] !== 'string') {
+              throw new Error(`config.mdx.services.${id}.pr.${key} should be a string`);
+            }
           }
         }
         for (const key of ['label', 'authHeader', 'authProxyToken'] as const) {

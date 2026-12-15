@@ -43,6 +43,7 @@ const post = async (path, body) => {
 };
 let readResult = async () => ({ data: { fixedSource: '<div />', changes: [] } });
 const get = async (path) => {
+  if (path === '/mdx/pr-components?service=portal&pr=13534') return { data: { PreviewCard: [] } };
   if (path === '/mdx/services') return { data: configuredServices };
   if (path.startsWith('/mdx/collection-service/')) {
     return { data: { hasMdx: true, schemaService: 'help', viewService: 'portal' } };
@@ -284,7 +285,7 @@ test('multiple services switch both preview and manifest and restore a personal 
     await act(async () => select().props.onChange('__all__'));
     assert.equal(select().props.value, '__all__');
     assert.equal(rawProps.previewUrl, 'https://help.example/story');
-    assert.ok(manifestRequests.includes('/mdx/components'));
+    assert.deepEqual(rawProps.components, { help: [] });
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -369,7 +370,7 @@ test('Content-Type Builder shows the MDX service for single and collection types
         await act(async () => option.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
       };
       await choose('gigachat-blog (Блог)');
-      await choose('Все сервисы');
+      await choose('По умолчанию');
       assert.deepEqual(changes.map(({ target }) => target), [
         { name: 'pluginOptions.mdx.service', value: 'gigachat-blog', type: 'select' },
         { name: 'pluginOptions.mdx.service', value: null, type: 'select' },
@@ -377,7 +378,7 @@ test('Content-Type Builder shows the MDX service for single and collection types
       await act(async () => root.render(themed(React.createElement(Picker, {
         key: kind, name: input.name, onChange() {},
       }))));
-      assert.equal(container.querySelector('[role="combobox"]')?.textContent.trim(), 'Все сервисы');
+      assert.equal(container.querySelector('[role="combobox"]')?.textContent.trim(), 'По умолчанию');
       configuredServices = [configuredServices[0]];
       await act(async () => root.render(themed(React.createElement(Picker, {
         key: `${kind}-one-service`, name: input.name, onChange() {},
@@ -467,7 +468,194 @@ test('Strapi uses a wrapping text field for a long JSX attribute', async () => {
     assert.ok(field);
     assert.equal(field.value, url);
     assert.equal(field.wrap, 'soft');
+    assert.equal(getComputedStyle(field).minHeight, '5.4rem');
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('Strapi uses a single-line component name and a normal button to dismiss edit errors', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  let dismissed = false;
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    const controls = rawProps.attributeControls;
+    await act(async () => root.render(themed(controls.input({
+      id: 'component-name', label: 'Название компонента', type: 'text',
+      multiline: false, value: 'Проверка подписки', onChange() {},
+    }))));
+    assert.equal(container.querySelector('input[aria-label="Название компонента"]')?.value, 'Проверка подписки');
+    await act(async () => root.render(themed(controls.closeButton(() => { dismissed = true; }))));
+    const close = container.querySelector('button');
+    assert.equal(close.textContent, 'Закрыть');
+    await act(async () => close.click());
+    assert.equal(dismissed, true);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test('Strapi omits the dropdown when no predefined attributes are available', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const calls = [];
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    const props = {
+      id: 'add-attribute', label: 'Добавить атрибут', onChange: (name) => calls.push(name),
+    };
+    const Add = rawProps.attributeControls.add;
+    await act(async () => root.render(themed(React.createElement(Add, { ...props, options: [] }))));
+    assert.ok(!container.querySelector('[role="combobox"]'));
+    const input = container.querySelector('input[aria-label="Добавить атрибут"]');
+    assert.ok(input);
+    assert.ok(container.querySelector('button').disabled);
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => {
+      setValue.call(input, 'data-custom');
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await act(async () => container.querySelector('button').click());
+    assert.deepEqual(calls, ['data-custom']);
+    assert.equal(input.value, '');
+    await act(async () => root.render(themed(React.createElement(Add, {
+      ...props, options: [{ value: 'variant', label: 'Вариант' }],
+    }))));
+    assert.ok(container.querySelector('[role="combobox"]'));
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test('Strapi clears the attribute search after selecting an option or creating a custom name', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const calls = [];
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    await act(async () => root.render(themed(React.createElement(rawProps.attributeControls.add, {
+      id: 'add-attribute-combo', label: 'Добавить атрибут', onChange: (name) => calls.push(name),
+      options: [{ value: 'tone', label: 'Тон' }, { value: 'width', label: 'Ширина' }],
+    }))));
+    const input = container.querySelector('input[role="combobox"]');
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    for (const [query, text] of [['tone', 'tone'], ['data-qa', 'Добавить «data-qa»']]) {
+      await act(async () => {
+        input.focus();
+        setter.call(input, query);
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+        input.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'a', bubbles: true }));
+      });
+      const option = Array.from(document.querySelectorAll('[role="option"]')).find((item) => item.textContent === text);
+      assert.ok(option, text);
+      if (query === 'tone') assert.equal(option.title, 'Тон');
+      await act(async () => option.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true })));
+      assert.equal(input.value, '');
+    }
+    assert.deepEqual(calls, ['tone', 'data-qa']);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test('Strapi uses its design-system Alert for attribute form errors', async () => {
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    const alert = rawProps.attributeControls.alert?.('Атрибут tone уже есть', () => {});
+    assert.equal(alert?.type, require('@strapi/design-system').Alert);
+    assert.equal(alert.props.variant, 'danger');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('a registered relation provider gets the document ID from the native fragment action', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const plugin = require('../admin/src/index.ts').default;
+  const opened = [];
+  let definition;
+  plugin.register({ registerPlugin(value) { definition = value; }, customFields: { register() {} } });
+  try {
+    const field = () => themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }));
+    await act(async () => root.render(field()));
+    assert.equal(rawProps.renderFragmentAction, undefined);
+    assert.equal(typeof definition.apis?.setFragmentRelationProvider, 'function');
+    definition.apis.setFragmentRelationProvider(({ children }) => children((id) => opened.push(id)));
+    await act(async () => root.render(field()));
+    const action = rawProps.renderFragmentAction({ title: 'Запись', documentId: 'fragment-doc' });
+    assert.equal(action.type, require('@strapi/design-system').IconButton);
+    const { DesignSystemProvider } = require('@strapi/design-system');
+    await act(async () => root.render(React.createElement(DesignSystemProvider, { theme: lightTheme }, action)));
+    await act(async () => container.querySelector('button').click());
+    assert.deepEqual(opened, ['fragment-doc']);
+  } finally {
+    definition.apis?.setFragmentRelationProvider(undefined);
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test('saving a fragment relation refreshes the parent preview catalogue past a stale request', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const plugin = require('../admin/src/index.ts').default;
+  const originalFetch = global.fetch;
+  const oldFragment = { documentId: 'fragment-doc', Title: 'Фрагмент', Content: 'Старый MDX' };
+  const newFragment = { ...oldFragment, Content: 'Новый MDX' };
+  const source = '{/* mdx-fragment:fragment-doc */}';
+  let definition;
+  let onSaved;
+  let respondToStaleRequest;
+  let requests = 0;
+  const response = (fragment) => ({ ok: true, json: async () => [fragment] });
+  global.fetch = (url, options) => {
+    if (url !== '/mdx/fragments') return originalFetch(url, options);
+    requests += 1;
+    if (requests === 2) return new Promise((resolve) => { respondToStaleRequest = resolve; });
+    return Promise.resolve(response(requests === 1 ? oldFragment : newFragment));
+  };
+  plugin.register({ registerPlugin(value) { definition = value; }, customFields: { register() {} } });
+  definition.apis.setFragmentRelationProvider(({ children, onFragmentSaved }) => {
+    onSaved = onFragmentSaved;
+    return children(() => {});
+  });
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, value: source,
+      onChange() { assert.fail('Сохранение фрагмента меняет только предпросмотр'); },
+    }))));
+    assert.equal(rawProps.fragments[0]?.Content, oldFragment.Content);
+    await act(async () => window.dispatchEvent(new window.Event('focus')));
+    assert.equal(typeof onSaved, 'function');
+    await act(async () => onSaved(oldFragment.documentId));
+    assert.equal(rawProps.fragments[0]?.Content, newFragment.Content);
+    await act(async () => respondToStaleRequest(response(oldFragment)));
+    assert.equal(rawProps.fragments[0]?.Content, newFragment.Content);
+    assert.equal(rawProps.value, source);
+  } finally {
+    respondToStaleRequest?.(response(oldFragment));
+    global.fetch = originalFetch;
+    definition.apis.setFragmentRelationProvider(undefined);
     await act(async () => root.unmount());
   }
 });
@@ -518,13 +706,13 @@ test('nested MDX inherits the root collection service and updates from the page 
     const { writePageService } = require('../admin/src/components/CollectionService.tsx');
     routeParams = { id: 'create' };
     await act(async () => root.render(field()));
-    await act(async () => writePageService(17, model, undefined, '__all__'));
+    await act(async () => writePageService(17, model, undefined, 'blog'));
     assert.equal(rawProps.previewUrl, 'https://blog.example/story');
     routeParams = { id: 'existing' };
     await act(async () => root.render(field()));
     assert.equal(rawProps.previewUrl, 'https://portal.example/story');
     await act(async () => writePageService(17, model, 'existing', '__all__'));
-    assert.equal(rawProps.previewUrl, 'https://blog.example/story');
+    assert.equal(rawProps.previewUrl, 'https://portal.example/story');
     await act(async () => root.render(field({ defaultService: 'help' })));
     assert.equal(rawProps.previewUrl, 'https://help.example/story');
     await act(async () => rawProps.toolbarActions.props.children[1].props.onChange('portal'));
@@ -561,6 +749,136 @@ test('component insertion uses a Strapi modal with a searchable Strapi combobox'
     const search = modal.querySelector('input[role="combobox"]');
     assert.equal(search?.getAttribute('placeholder'), 'Найти компонент');
     assert.equal(modal.querySelector('label').textContent, 'Компонент');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test('the attribute modal scrolls at the window edge with the complete form inside', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    await act(async () => root.render(themed(rawProps.attributeControls.dialog({
+      title: 'Атрибуты компонента img',
+      children: React.createElement('button', { type: 'button' }, 'Применить'),
+      onClose() {},
+    }))));
+    const modal = document.querySelector('[role="dialog"]');
+    assert.equal(getComputedStyle(modal).overflowY, 'auto');
+    assert.equal(getComputedStyle(modal).paddingInline, '');
+    assert.ok(!modal.querySelector('[data-radix-scroll-area-viewport]'));
+    assert.ok([...modal.querySelectorAll('button')].some((button) => button.textContent === 'Применить'));
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test('personal PR settings affect only the selected service in the current document', async () => {
+  routeParams = { id: 'article-with-pr' };
+  configuredServices = [
+    { id: 'portal', label: 'Портал', storybookUrl: 'https://portal.test', prStorybookUrl: 'https://pr-{pr}-portal-sb.dev.test/iframe.html?id=story' },
+    { id: 'help', label: 'Помощь', storybookUrl: 'https://help.test', prStorybookUrl: 'https://pr-{pr}-help-sb.dev.test/iframe.html?id=story' },
+  ];
+  const root = createRoot(document.createElement('div'));
+  const props = { name: 'Content', value: 'draft', attribute: { type: 'richtext' }, onChange: () => assert.fail('PR setting must not change content') };
+  const render = () => act(async () => root.render(themed(React.createElement(Editor, props))));
+  try {
+    await render();
+    const { writePageServicePr } = require('../admin/src/components/CollectionService.tsx');
+    await act(async () => writePageServicePr(accountId, model, routeParams.id, 'portal', '13534'));
+    assert.equal(rawProps.previewUrl, 'https://pr-13534-portal-sb.dev.test/iframe.html?id=story');
+    assert.deepEqual(rawProps.components, { PreviewCard: [] });
+    await act(async () => rawProps.toolbarActions.props.children[1].props.onChange('help'));
+    assert.equal(rawProps.previewUrl, 'https://help.test');
+    await act(async () => rawProps.toolbarActions.props.children[1].props.onChange('portal'));
+    routeParams = { id: 'another-article' };
+    await render();
+    assert.equal(rawProps.previewUrl, 'https://portal.test');
+    routeParams = { id: 'article-with-pr' };
+    accountId += 1;
+    await render();
+    assert.equal(rawProps.previewUrl, 'https://portal.test');
+    accountId -= 1;
+    await render();
+    assert.equal(rawProps.previewUrl, 'https://pr-13534-portal-sb.dev.test/iframe.html?id=story');
+    await act(async () => writePageServicePr(accountId, model, routeParams.id, 'portal', ''));
+    assert.equal(rawProps.previewUrl, 'https://portal.test');
+  } finally {
+    await act(async () => root.unmount());
+    routeParams = {};
+    configuredServices = [];
+    window.localStorage.clear();
+  }
+});
+
+test('toolbar default inherits the Blog selected on the page, including a legacy all-services choice', async () => {
+  const root = createRoot(document.createElement('div'));
+  configuredServices = [
+    { id: 'portal', label: 'Портал', storybookUrl: 'https://portal.test/' },
+    { id: 'blog', label: 'Блог', storybookUrl: 'https://blog.test/' },
+  ];
+  routeParams = { id: 'inherits-blog' };
+  const { writePageService } = require('../admin/src/components/CollectionService.tsx');
+  writePageService(accountId, model, routeParams.id, 'blog');
+  window.localStorage.setItem(`strapi-mdx:editor:${JSON.stringify([accountId, model, ['Content']])}:service`, '__all__');
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, value: '', onChange() {},
+    }))));
+    assert.equal(rawProps.toolbarActions.props.children[1].props.value, '__all__');
+    assert.equal(rawProps.toolbarActions.props.children[1].props.inheritedService, 'blog');
+    assert.equal(rawProps.previewUrl, 'https://blog.test/');
+    assert.deepEqual(rawProps.components, { blog: [] });
+  } finally {
+    await act(async () => root.unmount());
+    window.localStorage.clear();
+    configuredServices = [];
+    routeParams = {};
+  }
+});
+
+test('enum attribute control searches labels and supports typed strings only when enabled', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const changes = [];
+  try {
+    await act(async () => root.render(themed(React.createElement(Editor, {
+      name: 'Content', attribute: { type: 'richtext' }, onChange() {},
+    }))));
+    const select = rawProps.attributeControls.select;
+    const render = (allowCustomValue) => act(async () => root.render(themed(React.createElement(select, {
+      id: 'view', label: 'Вид', value: '', allowCustomValue,
+      options: [{ value: '', label: 'Не выбрано' }, { value: '"dark"', label: 'Тёмный' }, { value: '"blue"', label: 'Синий' }],
+      onChange: value => changes.push(value),
+    }))));
+    await render(false);
+    const input = container.querySelector('input[role="combobox"]');
+    assert.ok(input, 'search uses a text input');
+    const type = (value) => act(async () => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    const pressEnter = () => act(async () => input.dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'Enter', bubbles: true, cancelable: true,
+    })));
+    await type('Син');
+    assert.ok([...document.querySelectorAll('[role="option"]')].some(option => option.textContent === 'Синий'));
+    assert.ok(![...document.querySelectorAll('[role="option"]')].some(option => option.textContent === 'Тёмный'));
+    await type('мой  стиль');
+    await pressEnter();
+    assert.deepEqual(changes, []);
+    await render(true);
+    await type('мой  стиль');
+    await pressEnter();
+    assert.deepEqual(changes, ['"мой  стиль"']);
   } finally {
     await act(async () => root.unmount());
     container.remove();

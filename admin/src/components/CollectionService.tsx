@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { Box, Button, Field, Flex } from '@strapi/design-system';
+import { Box, Button, Field, Flex, TextInput } from '@strapi/design-system';
 import { getFetchClient, useAuth, useNotification } from '@strapi/strapi/admin';
 import { useParams } from 'react-router-dom';
 import type { RouteObject } from 'react-router-dom';
 import type { StrapiApp } from '@strapi/strapi/admin';
-import { ALL_SERVICES, ServiceSelect, useMdxServices } from './ServiceSelect';
+import { isFrontendPrNumber } from '../../../shared/frontendPr';
+import { DEFAULT_SERVICE, ServiceSelect, useMdxServices } from './ServiceSelect';
 
 type CollectionServiceSettings = {
   hasMdx: boolean;
@@ -45,10 +46,17 @@ function useCollectionService(model?: string) {
   return loaded?.model === model ? loaded?.data : undefined;
 }
 
-function pageKey(userId: string | number | undefined, model: string, id?: string) {
+function pageKey(
+  userId: string | number | undefined,
+  model: string,
+  id?: string,
+  serviceId?: string
+) {
   return userId == null
     ? undefined
-    : `strapi-mdx:page-service:${JSON.stringify([userId, model, id ?? 'create'])}`;
+    : serviceId
+      ? `strapi-mdx:page-pr:${JSON.stringify([userId, model, id ?? 'create', serviceId])}`
+      : `strapi-mdx:page-service:${JSON.stringify([userId, model, id ?? 'create'])}`;
 }
 
 function subscribePreference(listener: () => void) {
@@ -66,7 +74,21 @@ export function writePageService(
   id: string | undefined,
   value: string
 ) {
-  const key = pageKey(userId, model, id);
+  savePagePreference(pageKey(userId, model, id), value === DEFAULT_SERVICE ? '' : value);
+}
+
+export function writePageServicePr(
+  userId: string | number | undefined,
+  model: string,
+  id: string | undefined,
+  serviceId: string,
+  value: string
+) {
+  if (value && !isFrontendPrNumber(value)) return;
+  savePagePreference(pageKey(userId, model, id, serviceId), value);
+}
+
+function savePagePreference(key: string | undefined, value: string) {
   if (!key) return;
   try {
     if (value) window.localStorage.setItem(key, value);
@@ -77,8 +99,7 @@ export function writePageService(
   window.dispatchEvent(new Event(preferenceChange));
 }
 
-function usePagePreference(model?: string, id?: string, userId?: string | number) {
-  const key = model && pageKey(userId, model, id);
+function usePagePreference(key?: string) {
   const service = useSyncExternalStore(
     subscribePreference,
     () => {
@@ -95,8 +116,67 @@ function usePagePreference(model?: string, id?: string, userId?: string | number
 
 export function usePageService(model?: string, id?: string, userId?: string | number) {
   const settings = useCollectionService(model);
-  const service = usePagePreference(model, id, userId);
+  const service = usePagePreference(model && pageKey(userId, model, id));
   return { service, viewService: settings?.viewService, schemaService: settings?.schemaService };
+}
+
+export function usePageServicePr(
+  model?: string,
+  id?: string,
+  userId?: string | number,
+  serviceId?: string
+) {
+  const value = usePagePreference(
+    model && serviceId ? pageKey(userId, model, id, serviceId) : undefined
+  );
+  return isFrontendPrNumber(value) ? value : undefined;
+}
+
+function SidebarPrField({
+  value,
+  disabled,
+  onChange,
+}: {
+  value?: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const input = draft ?? value ?? '';
+  const valid = !input || isFrontendPrNumber(input);
+  return (
+    <Field.Root
+      name="mdx-page-pr"
+      error={valid ? undefined : 'Введите номер PR целым положительным числом'}
+      hint="Для тестирования новых компонентов MDX"
+    >
+      <Field.Label>PR Number</Field.Label>
+      <TextInput
+        type="number"
+        min={1}
+        max={9999999999}
+        inputMode="numeric"
+        disabled={disabled}
+        value={input}
+        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDraft(event.target.value)}
+        onBlur={(event: React.FocusEvent<HTMLInputElement>) => {
+          if (!draft && event.currentTarget.validity.badInput) return;
+          if (valid && draft !== undefined) {
+            onChange(input);
+            setDraft(undefined);
+          }
+        }}
+        onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      <Field.Hint />
+      <Field.Error />
+    </Field.Root>
+  );
 }
 
 function PageServiceSelect({
@@ -111,18 +191,33 @@ function PageServiceSelect({
   settings: CollectionServiceSettings;
 }) {
   const userId = useAuth('MdxPageService', ({ user }) => user?.id);
-  const service = usePagePreference(model, id, userId);
-  const selected = [service, settings.viewService, settings.schemaService].find(
-    (value) => value === ALL_SERVICES || services.some((item) => item.id === value)
+  const service = usePagePreference(pageKey(userId, model, id));
+  const selected = [service, settings.viewService, settings.schemaService].find((value) =>
+    services.some((item) => item.id === value)
   );
+  const activeService =
+    services.length === 1 ? services[0] : services.find((item) => item.id === selected);
+  const pr = usePageServicePr(model, id, userId, activeService?.id);
   return (
-    <Field.Root name="mdx-page-service">
-      <ServiceSelect
-        services={services}
-        value={selected ?? ALL_SERVICES}
-        label="Сервис MDX"
-        onChange={(value) => writePageService(userId, model, id, value)}
-      />
+    <Flex direction="column" gap={3} alignItems="stretch">
+      <Field.Root name="mdx-page-service">
+        <ServiceSelect
+          services={services}
+          value={selected ?? DEFAULT_SERVICE}
+          label="Сервис MDX"
+          onChange={(value) => writePageService(userId, model, id, value)}
+        />
+      </Field.Root>
+      {services.some((item) => item.prStorybookUrl) && (
+        <SidebarPrField
+          key={JSON.stringify([model, id, userId, activeService?.id])}
+          value={pr}
+          disabled={!activeService?.prStorybookUrl || userId == null}
+          onChange={(value) => {
+            if (activeService) writePageServicePr(userId, model, id, activeService.id, value);
+          }}
+        />
+      )}
       {service && (
         <Button
           type="button"
@@ -132,7 +227,7 @@ function PageServiceSelect({
           Сбросить выбор
         </Button>
       )}
-    </Field.Root>
+    </Flex>
   );
 }
 
@@ -144,7 +239,9 @@ export function usePageServiceId() {
 function PageServicePanel({ model }: { model: string }) {
   const id = usePageServiceId();
   const services = useMdxServices();
-  const settings = useCollectionService(services && services.length > 1 ? model : undefined);
+  const settings = useCollectionService(
+    services && (services.length > 1 || services[0]?.prStorybookUrl) ? model : undefined
+  );
   if (!services || !settings?.hasMdx) return null;
   return {
     id: 'mdx-page-service',
@@ -164,7 +261,8 @@ function ViewServiceSettings() {
   const [draft, setDraft] = useState<string>();
   const [saving, setSaving] = useState(false);
   if (!slug || !services || !settings?.hasMdx || !settings.canConfigure) return null;
-  const current = saved ?? settings.viewService ?? INHERIT;
+  const storedService = saved ?? settings.viewService;
+  const current = !storedService || storedService === DEFAULT_SERVICE ? INHERIT : storedService;
   const selected = draft ?? current;
   const save = async (event: React.FormEvent) => {
     event.preventDefault();

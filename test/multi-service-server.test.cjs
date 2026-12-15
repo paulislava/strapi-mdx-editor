@@ -18,14 +18,15 @@ function load(file, bindings = {}) {
 const services = { alpha: { label: 'Alpha', storybookUrl: 'https://alpha.test/storybook', typesUrl: 'https://alpha.test/types' }, beta: { storybookUrl: 'https://beta.test/', typesUrl: 'https://beta.test/types' } };
 let config = { services };
 const constants = { getConfigValue: key => config[key] };
+const shared = { '../../../shared/frontendPr': load('shared/frontendPr.ts') };
 const manifest = load('server/src/validation/mdx-manifest.ts');
-const controller = load('server/src/controllers/components.controller.ts', { '../constants': constants, '../pluginId': { PLUGIN_ID: 'mdx' }, '../validation/mdx-manifest': manifest }).default();
+const controller = load('server/src/controllers/components.controller.ts', { ...shared, '../constants': constants, '../pluginId': { PLUGIN_ID: 'mdx' }, '../validation/mdx-manifest': manifest }).default();
 const whitelist = load('server/src/validation/components-whitelist.ts', { '../constants': constants, './mdx-manifest': manifest });
-const validator = load('server/src/config/index.ts').default.validator;
+const validator = load('server/src/config/index.ts', shared).default.validator;
 const routes = load('server/src/routes/index.ts').default;
 async function invoke(method, query = {}) {
   let value;
-  await controller[method]({ query, send: v => { value = v; }, badRequest: message => { value = { error: message }; } });
+  await controller[method]({ query, set() {}, send: v => { value = v; }, badRequest: message => { value = { error: message }; } });
   return value;
 }
 test('services expose preview metadata through authenticated route only', async () => {
@@ -205,4 +206,44 @@ test('configured defaults select independent preview and component manifests', a
   assert.deepEqual(await invoke('index', { service: 'beta' }), { 'beta.test': [] });
   assert.throws(() => validator({ services, defaultTypesService: 'missing' }));
   assert.throws(() => validator({ services, defaultStorybookService: 'missing' }));
+});
+
+test('PR manifests and Storybook use the configured templates for the same service', async () => {
+  config = { services: {
+    ...services,
+    alpha: {
+      ...services.alpha,
+      authHeader: 'Bearer main-only',
+      pr: {
+        typesUrl: 'https://pr-{pr}-alpha.dev.test/portal/mdx-components.json',
+        storybookUrl: 'https://pr-{pr}-alpha-sb.dev.test/iframe.html?id=example',
+        authProxyToken: 'pr-only',
+      },
+    },
+  } };
+  validator(config);
+  const requests = [];
+  global.fetch = async (url, options) => {
+    requests.push({ url: new URL(url), headers: options.headers });
+    return { ok: true, json: async () => ({ NewCard: [] }) };
+  };
+  const alpha = (await invoke('services'))[0];
+  assert.equal(alpha.prStorybookUrl, config.services.alpha.pr.storybookUrl);
+  assert.equal(JSON.stringify(alpha).includes('pr-only'), false);
+  assert.ok(routes.find(r => r.path === '/pr-components')?.config.policies.includes('admin::isAuthenticatedAdmin'));
+  assert.deepEqual(await invoke('prComponents', { service: 'alpha', pr: '13534' }), { NewCard: [] });
+  assert.equal(requests[0].url.href, 'https://pr-13534-alpha.dev.test/portal/mdx-components.json?pr_auth_proxy_token=pr-only');
+  assert.equal(requests[0].headers.Authorization, undefined);
+  for (const query of [
+    { service: 'alpha', pr: '0' }, { service: 'alpha', pr: '1.example.com' },
+    { service: 'alpha', pr: ['13534'] }, { service: 'beta', pr: '13534' },
+  ]) assert.ok((await invoke('prComponents', query)).error);
+  assert.ok((await invoke('index', { service: 'alpha', pr: '13534' })).error);
+  assert.equal(requests.length, 1);
+
+  for (const invalid of ['https://alpha.dev.test/{pr}', 'http://pr-{pr}-alpha.dev.test/types', 'https://pr-{pr}-alpha.dev.test@untrusted.test/types']) {
+    assert.throws(() => validator({ services: { alpha: { ...config.services.alpha, pr: {
+      ...config.services.alpha.pr, typesUrl: invalid,
+    } } } }));
+  }
 });

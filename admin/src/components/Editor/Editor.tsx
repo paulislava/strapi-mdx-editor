@@ -1,10 +1,18 @@
 import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as DesignSystem from '@strapi/design-system';
+import { ExternalLink } from '@strapi/icons';
 import styled from 'styled-components';
 import { useParams } from 'react-router-dom';
 import { ErrorBoundary } from '../ErrorBoundary';
-import { ALL_SERVICES, ServiceSelect, useMdxServices } from '../ServiceSelect';
-import { usePageService, usePageServiceId } from '../CollectionService';
+import { DEFAULT_SERVICE, ServiceSelect, useMdxServices } from '../ServiceSelect';
+import {
+  usePageService,
+  usePageServiceId,
+  usePageServicePr,
+  writePageServicePr,
+} from '../CollectionService';
+import { ServicePrSettings } from '../ServicePrSettings';
+import { PR_NUMBER_PLACEHOLDER } from '../../../../shared/frontendPr';
 import { Editor as RawEditor, Fragment, MdxComponents } from '@paulislava/mdx-editor';
 import type {
   AddAttributeProps,
@@ -23,9 +31,18 @@ import type {
 } from '@paulislava/mdx-editor';
 
 import { PLUGIN_ID } from '../../pluginId';
-import { useAuth, useFetchClient, useNotification, type InputProps } from '@strapi/strapi/admin';
+import { getFragmentRelationProvider } from '../../fragmentRelation';
+import {
+  getFetchClient,
+  useAuth,
+  useFetchClient,
+  useNotification,
+  type InputProps,
+} from '@strapi/strapi/admin';
 
 const {
+  Alert,
+  Box,
   Button,
   Checkbox,
   Combobox,
@@ -92,39 +109,18 @@ function AttributeSelect({
   label,
   value,
   options,
+  allowCustomValue,
   disabled,
   errorId,
   onChange,
 }: AttributeSelectProps) {
-  return (
-    <Field.Root name={id} id={id} data-mdx-native-control>
-      <VisuallyHidden>
-        <Field.Label>{label}</Field.Label>
-      </VisuallyHidden>
-      <SingleSelect
-        aria-label={label}
-        aria-invalid={errorId ? true : undefined}
-        aria-describedby={errorId}
-        value={`attribute:${value}`}
-        size="S"
-        disabled={disabled}
-        onChange={(next: string | number) => onChange(String(next).slice('attribute:'.length))}
-      >
-        {options.map((option) => (
-          <SingleSelectOption key={option.value} value={`attribute:${option.value}`}>
-            {option.label}
-          </SingleSelectOption>
-        ))}
-      </SingleSelect>
-    </Field.Root>
-  );
-}
-
-function AddAttribute({ id, label, options, disabled, onChange }: AddAttributeProps) {
-  const [query, setQuery] = useState('');
-  const add = (name?: string) => {
-    if (name) onChange(name);
-    setQuery('');
+  const [query, setQuery] = useState<string>();
+  const [open, setOpen] = useState(false);
+  const selectedLabel = options.find((option) => option.value === value)?.label ?? '';
+  const commit = (next: string) => {
+    setOpen(false);
+    setQuery(undefined);
+    if (next !== value) onChange(next);
   };
 
   return (
@@ -134,23 +130,136 @@ function AddAttribute({ id, label, options, disabled, onChange }: AddAttributePr
       </VisuallyHidden>
       <Combobox
         aria-label={label}
-        placeholder={label}
+        aria-invalid={errorId ? true : undefined}
+        aria-describedby={errorId}
+        value={`attribute:${value}`}
+        textValue={query ?? selectedLabel}
+        filterValue={query ?? ''}
+        open={open}
+        onOpenChange={(next: boolean) => {
+          setOpen(next);
+          if (!next) setQuery(undefined);
+        }}
+        onInputChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+          setQuery(event.currentTarget.value);
+          setOpen(true);
+        }}
+        onChange={(next?: string) => {
+          const option = options.find((item) => `attribute:${item.value}` === next);
+          if (option) commit(option.value);
+          else if (allowCustomValue && next) commit(JSON.stringify(next));
+        }}
+        onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+          if (
+            allowCustomValue &&
+            query &&
+            event.key === 'Enter' &&
+            !event.nativeEvent.isComposing &&
+            !event.currentTarget.getAttribute('aria-activedescendant') &&
+            !options.some((option) => option.label === query)
+          ) {
+            event.preventDefault();
+            commit(JSON.stringify(query));
+          }
+        }}
         size="M"
         disabled={disabled}
-        value=""
-        textValue={query}
-        onTextValueChange={setQuery}
-        onChange={add}
-        creatable
-        createMessage={(name: string) => `Добавить «${name}»`}
-        onCreateOption={add}
+        autocomplete="list"
+        creatable={allowCustomValue}
+        createMessage={(text: string) => `Использовать «${text}»`}
+        noOptionsMessage={() => 'Нет совпадений'}
       >
         {options.map((option) => (
-          <ComboboxOption key={option.value} value={option.value} textValue={option.label}>
+          <ComboboxOption
+            key={option.value}
+            value={`attribute:${option.value}`}
+            textValue={option.label}
+          >
             {option.label}
           </ComboboxOption>
         ))}
       </Combobox>
+    </Field.Root>
+  );
+}
+
+function AddAttribute({ id, label, options, disabled, onChange }: AddAttributeProps) {
+  const [query, setQuery] = useState('');
+  const selectionPending = useRef(false);
+  const customName = query.trim();
+  const canAddCustom = customName !== '__typename';
+  const add = (name: string) => {
+    onChange(name);
+    setQuery('');
+  };
+
+  return (
+    <Field.Root name={id} id={id} data-mdx-native-control>
+      <VisuallyHidden>
+        <Field.Label>{label}</Field.Label>
+      </VisuallyHidden>
+      {options.length ? (
+        <Combobox
+          aria-label={label}
+          placeholder={label}
+          size="M"
+          disabled={disabled}
+          value=""
+          textValue={query}
+          onTextValueChange={setQuery}
+          onChange={(name?: string) => {
+            if (!name || name.trim() === '__typename' || selectionPending.current) return;
+            selectionPending.current = true;
+            onChange(name);
+            // The combobox also writes the selected option label to its input during this event.
+            queueMicrotask(() => {
+              selectionPending.current = false;
+              setQuery('');
+            });
+          }}
+          creatable={canAddCustom}
+          noOptionsMessage={() => 'Нет совпадений'}
+          createMessage={(name: string) => `Добавить «${name}»`}
+        >
+          {options.map((option) => (
+            <ComboboxOption
+              key={option.value}
+              value={option.value}
+              textValue={option.value}
+              title={option.label === option.value ? undefined : option.label}
+            >
+              {option.value}
+            </ComboboxOption>
+          ))}
+        </Combobox>
+      ) : (
+        <Flex gap={2} alignItems="center">
+          <Box flex={1} minWidth={0}>
+            <TextInput
+              aria-label={label}
+              placeholder={label}
+              disabled={disabled}
+              value={query}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                setQuery(event.currentTarget.value)
+              }
+              onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                if (customName && canAddCustom) add(customName);
+              }}
+            />
+          </Box>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={disabled || !customName || !canAddCustom}
+            onClick={() => add(customName)}
+          >
+            Добавить
+          </Button>
+        </Flex>
+      )}
     </Field.Root>
   );
 }
@@ -184,6 +293,36 @@ function ComponentPickerControl({
   );
 }
 
+const ScrollableAttributeDialog = styled(Modal.Content)`
+  && {
+    display: block;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .mdx-attribute-row:has(> .mdx-attribute-label + div:empty) {
+    grid-template-columns: minmax(0, max-content) auto;
+    justify-content: start;
+
+    > .mdx-attribute-label {
+      grid-column: 1;
+    }
+
+    > .mdx-attribute-label + div:empty {
+      display: none;
+    }
+  }
+
+  && .mdx-attribute-actions button {
+    box-sizing: border-box;
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+`;
+
 function AttributeDialog({
   title,
   closeLabel = 'Закрыть атрибуты',
@@ -197,12 +336,12 @@ function AttributeDialog({
         if (!open) onClose();
       }}
     >
-      <Modal.Content aria-modal="true" aria-describedby={undefined}>
+      <ScrollableAttributeDialog aria-modal="true" aria-describedby={undefined}>
         <Modal.Header closeLabel={closeLabel}>
           <Modal.Title>{title}</Modal.Title>
         </Modal.Header>
-        <Modal.Body>{children}</Modal.Body>
-      </Modal.Content>
+        <Box padding={6}>{children}</Box>
+      </ScrollableAttributeDialog>
     </Modal.Root>
   );
 }
@@ -295,11 +434,11 @@ function ConfirmAttributeDiscard({ onCancel, onDiscard }: AttributeDiscardProps)
         </Dialog.Body>
         <Dialog.Footer>
           <Dialog.Cancel>
-            <Button variant="tertiary">Продолжить редактирование</Button>
+            <Button variant="tertiary">Продолжить</Button>
           </Dialog.Cancel>
           <Dialog.Action>
             <Button variant="danger" onClick={onDiscard}>
-              Закрыть без сохранения
+              Закрыть
             </Button>
           </Dialog.Action>
         </Dialog.Footer>
@@ -310,14 +449,27 @@ function ConfirmAttributeDiscard({ onCancel, onDiscard }: AttributeDiscardProps)
 
 const WrappingAttributeInput = styled(Textarea)`
   &&& {
-    min-height: 4rem;
+    min-height: 5.4rem;
     max-height: 12rem;
+    resize: vertical;
     field-sizing: content;
     overflow-wrap: anywhere;
   }
 `;
 
 const attributeControls = {
+  closeButton: (onClose: () => void) => (
+    <Flex justifyContent="flex-end">
+      <Button size="M" variant="secondary" type="button" onClick={onClose}>
+        Закрыть
+      </Button>
+    </Flex>
+  ),
+  alert: (message: string, onClose: () => void) => (
+    <Alert data-mdx-native-control variant="danger" closeLabel="Закрыть ошибку" onClose={onClose}>
+      {message}
+    </Alert>
+  ),
   fieldError: (message: string) => (
     <Field.Root error={message}>
       <Field.Error />
@@ -354,9 +506,18 @@ const attributeControls = {
       </Button>
     </div>
   ),
-  input: ({ id, label, type, value, disabled, errorId, onChange }: AttributeInputProps) => (
+  input: ({
+    id,
+    label,
+    type,
+    multiline,
+    value,
+    disabled,
+    errorId,
+    onChange,
+  }: AttributeInputProps) => (
     <Field.Root name={id} id={id} data-mdx-native-control>
-      {type === 'text' ? (
+      {type === 'text' && multiline !== false ? (
         <WrappingAttributeInput
           aria-label={label}
           aria-invalid={errorId ? true : undefined}
@@ -466,9 +627,9 @@ const EditorWrapper = styled.div`
 
 let fragmentsPromise: Promise<Fragment[]> | null = null;
 
-const getFragments = () => {
-  if (!fragmentsPromise) {
-    fragmentsPromise = fetch(`/${PLUGIN_ID}/fragments`, { cache: 'no-store' })
+const getFragments = (afterSave = false) => {
+  if (!fragmentsPromise || afterSave) {
+    const request = fetch(`/${PLUGIN_ID}/fragments`, { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('Не удалось загрузить фрагменты MDX');
         const data: unknown = await response.json();
@@ -476,8 +637,9 @@ const getFragments = () => {
         return data as Fragment[];
       })
       .finally(() => {
-        fragmentsPromise = null;
+        if (fragmentsPromise === request) fragmentsPromise = null;
       });
+    fragmentsPromise = request;
   }
 
   return fragmentsPromise;
@@ -485,10 +647,25 @@ const getFragments = () => {
 
 const componentRequests = new Map<string, Promise<MdxComponents | null>>();
 
+const prComponentRequests = new Map<string, Promise<MdxComponents | null>>();
+
+const getPrComponents = (service: string, pr: string) => {
+  const query = new URLSearchParams({ service, pr }).toString();
+  const cached = prComponentRequests.get(query);
+  if (cached) return cached;
+  const request = getFetchClient()
+    .get<MdxComponents | null>(`/${PLUGIN_ID}/pr-components?${query}`)
+    .then(({ data }) => (data && typeof data === 'object' && !Array.isArray(data) ? data : null))
+    .catch(() => null)
+    .finally(() => prComponentRequests.delete(query));
+  prComponentRequests.set(query, request);
+  return request;
+};
+
 const getComponents = (service: string) => {
   const cached = componentRequests.get(service);
   if (cached) return cached;
-  const query = service === ALL_SERVICES ? '' : `?service=${encodeURIComponent(service)}`;
+  const query = service === DEFAULT_SERVICE ? '' : `?service=${encodeURIComponent(service)}`;
   const request = fetch(`/${PLUGIN_ID}/components${query}`)
     .then(async (res) => {
       if (!res.ok) {
@@ -557,13 +734,20 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
         pageService.service,
         pageService.viewService,
         pageService.schemaService,
-      ].find(
-        (candidate) => candidate === ALL_SERVICES || services?.some((item) => item.id === candidate)
-      ) ?? ALL_SERVICES;
+      ].find((candidate) => services?.some((item) => item.id === candidate)) ?? DEFAULT_SERVICE;
     const previewService =
       services?.find((item) => item.id === service) ??
       services?.find((item) => item.defaultStorybook) ??
       services?.[0];
+    const prService =
+      services?.length === 1 ? services[0] : services?.find((item) => item.id === service);
+    const pr = usePageServicePr(slug, pageId, userId, prService?.id);
+    const prPreviewUrl =
+      pr && prService?.prStorybookUrl
+        ? prService.prStorybookUrl.replace(PR_NUMBER_PLACEHOLDER, pr)
+        : undefined;
+    const manifestService = prPreviewUrl && prService ? prService.id : service;
+    const manifestKey = JSON.stringify([manifestService, prPreviewUrl]);
     const selectService = (id: string) => {
       setSelected({ key: serviceKey, id });
       writePreference(serviceKey, id);
@@ -589,6 +773,10 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
     }, [name, label]);
 
     const [fragments, setFragments] = useState<Fragment[]>([]);
+    const [fragmentRevision, setFragmentRevision] = useState(0);
+    const onFragmentSaved = useCallback(() => {
+      setFragmentRevision((revision) => revision + 1);
+    }, []);
     const fieldFragments = useMemo(
       () =>
         slug === `plugin::${PLUGIN_ID}.fragment` && id
@@ -597,14 +785,14 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
       [slug, id, fragments]
     );
     const [manifest, setManifest] = useState<{
-      service: string;
+      key: string;
       components: MdxComponents | null;
     }>();
 
     useEffect(() => {
       let mounted = true;
-      const refresh = () => {
-        getFragments()
+      const load = (afterSave: boolean) => {
+        getFragments(afterSave)
           .then((next) => {
             if (!mounted) return;
             setFragments((previous) =>
@@ -627,24 +815,34 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
             /* Keep the last catalogue after a temporary failure. */
           });
       };
-      refresh();
+      const refresh = () => load(false);
+      load(fragmentRevision > 0);
       window.addEventListener('focus', refresh);
       return () => {
         mounted = false;
         window.removeEventListener('focus', refresh);
       };
-    }, []);
+    }, [fragmentRevision]);
 
     useEffect(() => {
       if (!services) return;
       let mounted = true;
-      getComponents(service).then((components) => {
-        if (mounted) setManifest({ service, components });
+      const request =
+        pr && prPreviewUrl ? getPrComponents(manifestService, pr) : getComponents(manifestService);
+      request.then((components) => {
+        if (!mounted) return;
+        setManifest({ key: manifestKey, components });
+        if (prPreviewUrl && !components) {
+          toggleNotification({
+            type: 'warning',
+            message: `Не удалось загрузить компоненты MDX для PR !${pr}`,
+          });
+        }
       });
       return () => {
         mounted = false;
       };
-    }, [services, service]);
+    }, [services, manifestKey, manifestService, pr, prPreviewUrl, toggleNotification]);
 
     const handleChange = useCallback(
       (e: any) => {
@@ -723,48 +921,98 @@ const Editor: FC<EditorProps> = React.forwardRef<HTMLInputElement, EditorProps>(
       );
     }, [name, value, disabled, required, handleChange]);
 
+    const RelationProvider = getFragmentRelationProvider();
+    const renderEditor = (openFragment?: (documentId: string) => void) => (
+      <RawEditor
+        key={preferenceKey}
+        name={name}
+        label={undefined}
+        value={value}
+        disabled={disabled}
+        required={required}
+        fragments={fieldFragments}
+        renderFragmentAction={
+          openFragment
+            ? ({ title, documentId }) => (
+                <IconButton
+                  data-mdx-native-control
+                  type="button"
+                  label={`Открыть фрагмент ${title}`}
+                  variant="ghost"
+                  withTooltip
+                  onClick={() => openFragment(documentId)}
+                >
+                  <ExternalLink />
+                </IconButton>
+              )
+            : undefined
+        }
+        onChange={handleChange}
+        components={manifest?.key === manifestKey ? manifest.components : null}
+        componentsLoading={manifest?.key !== manifestKey}
+        previewUrl={
+          prPreviewUrl ?? previewService?.storybookUrl ?? process.env.STRAPI_ADMIN_MDX_PREVIEW_URL
+        }
+        attributePreviewKey={JSON.stringify([slug, id, manifestKey])}
+        onAttributePreviewError={notifyAttributePreviewError}
+        renderErrorsDialog={MdxErrorsDialog}
+        toolbarActions={
+          services && (services.length > 1 || services[0]?.prStorybookUrl) ? (
+            <Field.Root name={`${name}-preview-service`}>
+              <VisuallyHidden>
+                <Field.Label>Сервис</Field.Label>
+              </VisuallyHidden>
+              <ServiceSelect
+                services={services}
+                value={
+                  services.some((item) => item.id === personalService) && personalService
+                    ? personalService
+                    : DEFAULT_SERVICE
+                }
+                inheritedService={service}
+                onChange={selectService}
+                label="Сервис"
+                settings={
+                  services.some((item) => item.prStorybookUrl) ? (
+                    <ServicePrSettings
+                      key={prService?.id}
+                      serviceLabel={
+                        slug && userId != null && prService?.prStorybookUrl
+                          ? prService.label
+                          : undefined
+                      }
+                      value={prPreviewUrl ? pr : undefined}
+                      onChange={(value) => {
+                        if (slug && prService)
+                          writePageServicePr(userId, slug, pageId, prService.id, value);
+                      }}
+                    />
+                  ) : undefined
+                }
+              />
+            </Field.Root>
+          ) : undefined
+        }
+        visualModeEnabled
+        attributeControls={attributeControls}
+        renderHeadingSelect={renderHeadingSelect}
+        defaultVisualMode={initialMode !== 'mdx'}
+        onVisualModeChange={savePreference}
+        visualLabelId={label ? `${name}-label` : undefined}
+        autoFixAdapter={autoFixAdapter}
+      />
+    );
+
     return (
       <Field.Root name={name} id={name} required={!!required}>
         {label && <Field.Label>{label}</Field.Label>}
         <EditorWrapper ref={editorWrapper}>
           <ErrorBoundary fallback={fallback}>
-            <RawEditor
-              key={preferenceKey}
-              name={name}
-              label={undefined}
-              value={value}
-              disabled={disabled}
-              required={required}
-              fragments={fieldFragments}
-              onChange={handleChange}
-              components={manifest && manifest.service === service ? manifest.components : null}
-              previewUrl={previewService?.storybookUrl ?? process.env.STRAPI_ADMIN_MDX_PREVIEW_URL}
-              attributePreviewKey={JSON.stringify([slug, id, service])}
-              onAttributePreviewError={notifyAttributePreviewError}
-              renderErrorsDialog={MdxErrorsDialog}
-              toolbarActions={
-                services && services.length > 1 ? (
-                  <Field.Root name={`${name}-preview-service`}>
-                    <VisuallyHidden>
-                      <Field.Label>Сервис</Field.Label>
-                    </VisuallyHidden>
-                    <ServiceSelect
-                      services={services}
-                      value={service}
-                      onChange={selectService}
-                      label="Сервис"
-                    />
-                  </Field.Root>
-                ) : undefined
-              }
-              visualModeEnabled
-              attributeControls={attributeControls}
-              renderHeadingSelect={renderHeadingSelect}
-              defaultVisualMode={initialMode !== 'mdx'}
-              onVisualModeChange={savePreference}
-              visualLabelId={label ? `${name}-label` : undefined}
-              autoFixAdapter={autoFixAdapter}
-            />
+            {RelationProvider ? (
+              <RelationProvider onFragmentSaved={onFragmentSaved}>{renderEditor}</RelationProvider>
+            ) : (
+              renderEditor()
+            )}
           </ErrorBoundary>
         </EditorWrapper>
       </Field.Root>

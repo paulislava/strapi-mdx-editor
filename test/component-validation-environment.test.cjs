@@ -31,7 +31,9 @@ function loadTypeScript(file, bindings = {}) {
   return mod.exports;
 }
 
-const pluginConfig = loadTypeScript('server/src/config/index.ts').default;
+const pluginConfig = loadTypeScript('server/src/config/index.ts', {
+  '../../../shared/frontendPr': loadTypeScript('shared/frontendPr.ts'),
+}).default;
 
 function defaultConfig(environment, services) {
   return pluginConfig.default({

@@ -21,6 +21,12 @@ export default [
   },
   {
     method: 'GET',
+    path: '/pr-components',
+    handler: 'components.prComponents',
+    config: { policies: ['admin::isAuthenticatedAdmin'] },
+  },
+  {
+    method: 'GET',
     path: '/components',
     handler: 'components.index',
     config: {

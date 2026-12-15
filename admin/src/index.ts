@@ -4,6 +4,7 @@ import { PLUGIN_ID } from './pluginId';
 import { Initializer } from './components/Initializer';
 import { ContentTypeEditorSelect, ContentTypeServiceSelect } from './components/ServiceSelect';
 import { ContentTypeService } from './components/ContentTypeService';
+import { setFragmentRelationProvider } from './fragmentRelation';
 
 import type { StrapiApp } from '@strapi/strapi/admin';
 
@@ -78,6 +79,7 @@ export default {
       initializer: Initializer,
       isReady: false,
       name: PLUGIN_ID,
+      apis: { setFragmentRelationProvider },
     });
   },
 
